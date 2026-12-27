@@ -1,0 +1,11 @@
+﻿TrailForge third-party notices
+
+Full license texts and notices are included in this directory.
+
+Three.js including example modules — MIT — Three.txt
+Rapier 3D compatibility package — Apache 2.0 — Rapier-Apache-2.0.txt
+Lucide and Feather icons — ISC and MIT — Lucide.txt
+Barlow Condensed — SIL Open Font License 1.1 — Barlow.txt
+Inter — SIL Open Font License 1.1 — Inter.txt
+
+These terms apply to their respective third-party components.

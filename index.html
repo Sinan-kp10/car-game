@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TrailForge · Off-Road Simulator</title>
+    <link rel="icon" href="./assets/mark.svg" />
+  </head>
+  <body style="background: #111510; color: white; margin: 0">
+    <div id="art"></div>
+    <main id="menu">
+      <section id="home">
+        <div class="brand">
+          <img src="./assets/mark.svg" alt="" />
+          <h1>TRAIL<span>FORGE</span></h1>
+          <p>OFF-ROAD SIMULATOR</p>
+        </div>
+        <div id="items"></div>
+      </section>
+      <footer>
+        <div id="where">
+          <i data-lucide="map-pin"></i>
+          <div>EMBER RANGE<small>South Trailhead</small></div>
+        </div>
+        <div id="utilities">
+          <small>v1.0.0</small
+          ><button aria-label="Mute sound" id="sound"></button
+          ><button aria-label="Toggle fullscreen" id="full"></button>
+        </div>
+      </footer>
+    </main>
+    <aside hidden></aside>
+    <div id="hud" hidden></div>
+    <pre hidden></pre>
+    <div id="toast"></div>
+    <div id="load">
+      TRAILFORGE<br /><progress value="0" max="5"></progress>
+      <div>Loading engine</div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

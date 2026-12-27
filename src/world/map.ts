@@ -1,0 +1,199 @@
+import { valleyHeight, paved } from "./valley.ts";
+import { roads, nearest, park, bridges } from "./network.ts";
+export { roads };
+import { MathUtils } from "three";
+export const { clamp, smoothstep: smooth } = MathUtils;
+const { sin, cos, abs, max, min } = Math;
+export const size = 896,
+  n = 640,
+  step = size / n,
+  start = 334;
+function legacy(x: number, z: number) {
+  const d = roads(z).map((v) => abs(x - v)),
+    r = d.indexOf(min(...d)),
+    dist = Math.hypot(d[r], max(0, abs(z) - 346));
+  return { r, dist, width: [3.9, 3.2, 2.7][r] };
+}
+export function stream(x: number) {
+  return (
+    (5 * sin(x / 21) + 4 * sin(x / 13)) *
+    smooth(abs(x), 6, 40) *
+    (0.18 + 0.82 * smooth(abs(x - 210), 14, 61) * smooth(abs(x + 226), 12, 49))
+  );
+}
+export const pools = [
+  [-1.4, 292, 10.63],
+  [-244, 176, 20.96],
+  [-190, 213, 14.92],
+  [-97, 29, 5.92],
+  [-10.6, 228, 8.8],
+  [-17.4, 173, 14.91],
+  [25.3, -193, 41.68],
+];
+export function poolAt(x: number, z: number) {
+  return pools.find(
+    ([a, b]) =>
+      abs(b - z) < 3.4 && ((x - a) / 2.3) ** 2 + ((z - b) / 3.4) ** 2 < 1,
+  );
+}
+// Level foundations also reserve space in the vegetation pass.
+export const pads = [
+  [-314, 200, 26.8, 5, 5],
+  [-247, -361, 97.5, 6, 6],
+  [331, -298, 59.5, 6, 6],
+  [278, 194, 23, 9, 5],
+];
+export function ground(x: number, z: number, near = nearest(x, z)) {
+  if (z >= 448) return valleyHeight(x, z);
+  const { r, dist: d, width: w } = legacy(x, z),
+    wild = smooth(d, w, 30),
+    a = abs(z - stream(x));
+  const difficulty = smooth(abs(x), 48, 195) * (x > 0 ? 1 : 0.6);
+  const edge = max(0, max(abs(x), abs(z)) - 365);
+  const hills =
+    13 +
+    0.045 * (300 - z) +
+    6 * sin(z / 50) +
+    4 * sin(x / 36) +
+    difficulty * (17 + 13 * sin(z / 51) + 4 * sin(x / 23)) +
+    wild *
+      (22 * sin(x / 65) * cos(z / 41) +
+        7 * cos(x / 15) * cos(z / 24) +
+        2 * sin(x / 6));
+  const noise = sin(x * 1.5 + z * 0.9) * cos(z * 1.7) + sin(z * 2 + x * 0.5);
+  const rough =
+    noise * (0.022 + 0.14 * wild + 0.075 * difficulty) +
+    0.094 * sin(z * 0.6) * sin(x * 0.4);
+  const bank = min(
+    a * 0.22 + max(0, a - 9) * (0.048 + 0.125 * difficulty),
+    hills,
+  );
+  let level =
+    14 * smooth(z, 312, 330) * (1 - smooth(abs(x), 7, 26)) +
+    (1 - smooth(z, 312, 330) * (1 - smooth(abs(x), 7, 26))) *
+      ((-0.34 + bank) * (1 - smooth(a, 14, 171)) +
+        hills * smooth(a, 14, 171) +
+        rough * smooth(a, 1, 10) +
+        edge ** 1.4 * 0.33 -
+        (r === 0 && abs(z - 228) < 5
+          ? 0.25 * max(0, 1 - abs(z - 228) / 5)
+          : 0));
+  for (const [X, Z, H] of pools)
+    if (abs(z - Z) < 6 && abs(x - X) < 5) {
+      const a = Math.hypot((x - X) / 2.1, (z - Z) / 3.1);
+      level += (H - 0.135 + 0.245 * a * a - level) * (1 - smooth(a, 0.78, 1.6));
+    }
+  if (near) {
+    const { road, dist, y, along } = near;
+    const fade =
+      (1 - smooth(dist, road.width + 0.7, 16)) * smooth(d, w + 0.2, 12);
+    let relief = 0.035 * noise;
+    if (road.type === "rock")
+      relief =
+        0.14 * noise + 0.105 * sin(along * 1.25) + 0.065 * cos(x * 2 - z);
+    if (road.type === "deep" || road.type === "clay")
+      relief -=
+        0.13 * (1 - smooth(abs(dist - 1), 0, 0.95)) + 0.09 * sin(along * 0.65);
+    if (road.type === "grass") relief += 0.085 * sin(along);
+    const graded = y + relief;
+    level += (graded - level) * fade;
+  }
+  if (park(x, z, 17)) {
+    const a = max(abs(x - 278) - 35, abs(z - 256) - 55);
+    const side = clamp((x - 278) / 2, -1, 1);
+    let test = 0;
+    if (abs(x - 278) < 3.4) {
+      test = 0.46 * side * smooth(z, 215, 226) * (1 - smooth(z, 235, 247));
+      test -=
+        0.53 *
+        (1 - smooth(abs(x - 278), 0, 2.4)) *
+        smooth(z, 249, 254) *
+        (1 - smooth(z, 268, 273));
+      test += max(0, 1 - abs(z - 289) / 8) * 2.85;
+    }
+    level +=
+      (23 + test * (1 - smooth(abs(x - 278), 2.2, 3.4)) - level) *
+      (1 - smooth(a, 0, 17));
+  }
+  for (const [cx, cz, y, w, l] of pads) {
+    const d = max(abs(x - cx) - w, abs(z - cz) - l);
+    if (d < 8) level += (y - level) * (1 - smooth(d, 0, 8));
+  }
+  if (z > 345) {
+    level += (14 - level) * (1 - smooth(abs(x), 8, 28)) * smooth(z, 345, 362);
+    if (z > 420) level += (valleyHeight(x, 448) - level) * smooth(z, 420, 448);
+  }
+  return level;
+}
+export const bridge = (x: number, z: number) =>
+  abs(z) < 9 && bridges.some((b) => abs(x - b.x) < b.width);
+export function route(x: number, z: number) {
+  const old = legacy(x, z),
+    extra = nearest(x, z);
+  if (extra && extra.dist - extra.road.width < old.dist - old.width)
+    return { r: extra.road.id, dist: extra.dist, width: extra.road.width };
+  return old;
+}
+export function materials(x: number, z: number) {
+  const { r, dist: d, width: w } = route(x, z);
+  const grass = smooth(
+    d + 0.43 * sin(z * 1.5 + x * 2) + 0.23 * cos(x * 3),
+    w - 1,
+    w + 1,
+  );
+  const mud = max(
+    1 - smooth(abs(z - stream(x)), 3, 12),
+    smooth(sin(z * 0.106 + x * 0.024) + 0.24 * cos(x * 1.5), 0.68, 1.18) *
+      smooth(310 - z, 0, 45),
+  );
+  const stone = r === 2 ? smooth(cos(z * 0.14), 0.1, 0.92) : 0;
+  const kind = r >= 3 ? nearest(x, z)?.road.type : undefined;
+  const mask = 1 - grass;
+  return {
+    grass: kind === "grass" ? 0.62 + 0.38 * grass : grass,
+    mud: kind === "deep" ? 1 : kind === "clay" ? 0.74 : kind ? 0 : mud,
+    stone:
+      kind === "rock"
+        ? mask
+        : kind === "gravel"
+          ? 0.55 * mask
+          : kind === "concrete"
+            ? 0.85 * mask
+            : stone,
+    d,
+    sand: kind === "sand" ? mask : 0,
+  };
+}
+export function surface(x: number, z: number, y: number) {
+  if (z > 346) {
+    const e = paved(x, z);
+    if (e && e.d <= e.width + 0.5) return "asphalt";
+    if (z >= 448) return e && e.d < e.width + 2 ? "gravel" : "grass";
+  }
+  if (bridge(x, z) && y > 1) return x > 300 ? "concrete" : "wood";
+  if (y < 0.1 || (poolAt(x, z) && y < poolAt(x, z)![2])) return "water";
+  if (park(x, z, 0) && y > 23.015)
+    return abs(x - 300) < 4 ? "wood" : "concrete";
+  const near = nearest(x, z);
+  if (near && near.dist < near.road.width && legacy(x, z).dist > 3.8)
+    return near.road.type;
+  if (y > ground(x, z) + 0.32) return "rock";
+  const { grass, mud, stone } = materials(x, z);
+  return grass > 0.5
+    ? "grass"
+    : stone > 0.5
+      ? "rock"
+      : mud > 0.45
+        ? "mud"
+        : "dirt";
+}
+export function random(seed = 3245) {
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+export function elevations() {
+  const h = new Float32Array((n + 1) ** 2);
+  for (let i = 0; i <= n; i++)
+    for (let j = 0; j <= n; j++)
+      h[i * (n + 1) + j] = ground(i * step - size / 2, j * step - size / 2);
+  return h;
+}

@@ -1,0 +1,504 @@
+import { district } from "./district.ts";
+import { structures } from "./structures.ts";
+
+import { populate } from "./obstacles.ts";
+import * as T from "three";
+
+import {
+  pools,
+  size,
+  n,
+  step,
+  ground,
+  materials,
+  random,
+  route,
+  roads,
+  smooth,
+} from "./map";
+import type { Drive } from "../vehicle/drive";
+import { batch } from "../vehicle/suv";
+const V = T.Vector3;
+export function landscape(
+  scene: T.Scene,
+  d: Drive,
+  earth: T.Texture,
+  plants: T.Texture,
+  record: (lists: T.Matrix4[][]) => void,
+) {
+  earth.colorSpace = plants.colorSpace = T.SRGBColorSpace;
+  const terrain = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.89,
+  });
+  terrain.onBeforeCompile = (s) => {
+    s.uniforms.atlas = { value: earth };
+    s.vertexShader =
+      "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point;\n" +
+      s.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\n point=position; track=rut;sandy=sand;",
+      );
+    s.fragmentShader =
+      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point;\n" +
+      s.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          `
+ vec2 p=point.xz+point.y*vec2(.19,.31);
+ vec2 uv=.012+.476*abs(fract(p*.103)*2.-1.);
+ vec3 dirt=texture2D(atlas,uv+vec2(0,.5)).rgb;
+ vec3 moss=texture2D(atlas,uv+.5).rgb*vec3(.56,.91,.52);
+ vec3 mud=texture2D(atlas,uv).rgb;
+ vec3 rock=texture2D(atlas,uv+vec2(.5,0)).rgb;
+ float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74);
+ dirt=mix(dirt,dirt*vec3(1.65,2.21,2.41),sandy);
+ float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);\n dirt*=.68+.46*stripe;\n vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
+ diffuseColor.rgb*=mix(base,rock,vColor.z)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
+ `,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+ vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
+ float h=diffuseColor.g*.038;
+ normal=normalize(normal+(cross(dy,normal)*dFdx(h)+cross(normal,dx)*dFdy(h))/max(.00001,length(cross(dx,dy))));
+ `,
+        );
+  };
+  const chunks: T.Mesh[] = [];
+  const B = 40;
+  const ids = [1, 2, 4].map((stride) => {
+    const a = [];
+    for (let i = 0; i < B; i += stride)
+      for (let j = 0; j < B; j += stride) {
+        const p = i * (B + 1) + j,
+          b = p + stride,
+          c = p + stride * (B + 1);
+        // Use all edge samples where adjacent chunks may choose a different detail level.
+        if (
+          stride > 1 &&
+          (i === 0 || j === 0 || i + stride === B || j + stride === B)
+        ) {
+          const center = p + ((B + 2) * stride) / 2;
+          const edge = (x: number, y: number, outer: boolean) => {
+            const count = outer ? stride : 1;
+            for (let k = 0; k < count; k++)
+              a.push(
+                center,
+                x + ((y - x) * k) / count,
+                x + ((y - x) * (k + 1)) / count,
+              );
+          };
+          edge(p, b, i === 0);
+          edge(b, c + stride, j + stride === B);
+          edge(c + stride, c, i + stride === B);
+          edge(c, p, j === 0);
+        } else a.push(p, b, c, b, c + stride, c);
+      }
+    return new T.Uint16BufferAttribute(a, 1);
+  });
+  for (let X = 0; X < n; X += B)
+    for (let Z = 0; Z < n; Z += B) {
+      const geo = new T.BufferGeometry(),
+        pos = [],
+        colors = [],
+        sand = [],
+        tracks = [];
+      for (let i = 0; i <= B; i++)
+        for (let j = 0; j <= B; j++) {
+          const x = (X + i) * step - size / 2,
+            z = (Z + j) * step - size / 2,
+            h = d.heights[(X + i) * (n + 1) + Z + j];
+          pos.push(x, h, z);
+          const m = materials(x, z),
+            offset = (X + i) * (n + 1) + Z + j,
+            slope =
+              Math.hypot(
+                d.heights[offset + (X + i < n ? n + 1 : -n - 1)] - h,
+                d.heights[offset + (Z + j < n ? 1 : -1)] - h,
+              ) / step;
+          sand.push(m.sand);
+          tracks.push(m.d);
+          colors.push(
+            m.grass,
+            Math.max(m.mud, 0.21 * (1 - smooth(Math.abs(m.d - 1), 0.1, 0.89))),
+            Math.max(m.stone, smooth(slope, 0.52, 1.04), smooth(h, 85, 125)),
+          );
+        }
+      geo.setAttribute("sand", new T.Float32BufferAttribute(sand, 1));
+      geo.setAttribute("rut", new T.Float32BufferAttribute(tracks, 1));
+      geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+      geo.setIndex(ids[0]);
+      geo.computeVertexNormals();
+      geo.computeBoundingSphere();
+      const mesh = new T.Mesh(geo, terrain);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      chunks.push(mesh);
+    }
+  const seed = random(),
+    props = new T.Group();
+  const wood = new T.MeshStandardMaterial({ color: 0x75492a }),
+    posts = new T.MeshStandardMaterial({ color: 0x473122 });
+  function plank(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    l: number,
+    m = wood,
+  ) {
+    const o = new T.Mesh(new T.BoxGeometry(w, h, l), m);
+    o.position.set(x, y, z);
+    props.add(o);
+    return o;
+  }
+  for (let i = 0; i < 60; i++)
+    plank(
+      0,
+      1.54,
+      -8.85 + i * 0.3,
+      5.32,
+      0.26,
+      0.289,
+      seed() > 0.28 ? wood : posts,
+    );
+  for (const s of [-1, 1]) {
+    for (let i = -8; i <= 8; i += 2)
+      plank(s * 2.54, 1, i, 0.21, 3, 0.21, posts);
+    plank(s * 2.54, 2.46, 0, 0.17, 0.12, 18);
+  }
+  const labelsCache = new Map<string, T.MeshStandardMaterial>();
+  const board = new T.BoxGeometry(2.46, 0.43, 0.102);
+  for (const z of [323, -310, 185, 95, -62, -177, 242, -245]) {
+    for (const [index, x0] of roads(z).entries()) {
+      if (Math.abs(z) > 280 && index !== 0) continue;
+      const x = x0 + route(x0, z).width + 0.55,
+        y = ground(x, z);
+      plank(x, y + 0.98, z, 0.132, 2.5, 0.132, posts);
+      const labels =
+        z === 323
+          ? ["←  LOGGING ROAD", "↑  FOREST LOOP", "TEST YARD  →"]
+          : Math.abs(z) > 280
+            ? ["←  RIVER BEND", "↑  FOREST LOOP", "RIDGE CLIMB  →"]
+            : [["↑  FOREST LOOP", "←  RIVER BEND", "RIDGE CLIMB  →"][index]];
+      labels.forEach((name, i) => {
+        let material = labelsCache.get(name);
+        if (!material) {
+          const canvas = document.createElement("canvas");
+          canvas.width = 512;
+          canvas.height = 90;
+          const c = canvas.getContext("2d")!;
+          c.fillStyle = "#422d19";
+          c.fillRect(0, 0, 512, 90);
+          c.fillStyle = ["#e3a744", "#99c85a", "#e26132"][
+            name.includes("RIVER") ? 0 : name.includes("LOOP") ? 1 : 2
+          ];
+          c.fillRect(7, 6, 14, 78);
+          c.fillStyle = "#ffedcd";
+          c.font = "bold 48px Arial";
+          c.textAlign = "center";
+          c.fillText(name, 264, 62);
+          const map = new T.CanvasTexture(canvas);
+          map.colorSpace = T.SRGBColorSpace;
+          material = new T.MeshStandardMaterial({ map });
+          labelsCache.set(name, material);
+        }
+        const sign = new T.Mesh(board, material);
+        sign.position.set(x, y + 2.16 - i * 0.48, z + 0.11);
+        props.add(sign);
+      });
+    }
+  }
+  batch(props);
+  scene.add(props);
+  const time = { value: 0 };
+  // Remove residual light matte from the foliage before the GPU builds mipmaps.
+  const cutout = document.createElement("canvas");
+  cutout.width = plants.image.width;
+  cutout.height = plants.image.height;
+  const ctx = cutout.getContext("2d")!;
+  ctx.drawImage(plants.image, 0, 0);
+  const pixels = ctx.getImageData(0, 0, cutout.width, cutout.height),
+    data = pixels.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const b = data[i + 2],
+      green = data[i + 1];
+    if (data[i + 3] < 93 || b > 150 || (green > 175 && green - b < 49)) {
+      data[i] = 71;
+      data[i + 1] = 86;
+      data[i + 2] = 39;
+      data[i + 3] = 0;
+    } else data[i + 3] = 255;
+  }
+  ctx.putImageData(pixels, 0, 0);
+  plants.image = cutout;
+  plants.needsUpdate = true;
+  const foliage = new T.MeshLambertMaterial({
+    map: plants,
+    alphaTest: 0.365,
+    side: T.DoubleSide,
+  });
+  foliage.onBeforeCompile = (s) => {
+    s.uniforms.tick = time;
+    s.fragmentShader = s.fragmentShader.replace(
+      "#include <normal_fragment_begin>",
+      "#include <normal_fragment_begin>\n if(dot(vViewPosition,vViewPosition)<2.56)discard;normal=normalize(mat3(viewMatrix)*vec3(0.,1.,.15));",
+    );
+    s.vertexShader =
+      "uniform float tick;\n" +
+      s.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\n transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
+      );
+  };
+  // Both tree cutouts occupy the same row of the atlas. Select by trunk
+  // position so the crossed planes on each tree use the same cutout.
+  const trees = foliage.clone();
+  trees.customProgramCacheKey = () => "canopy";
+  trees.onBeforeCompile = (shader, renderer) => {
+    foliage.onBeforeCompile(shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <uv_vertex>",
+      "#include <uv_vertex>\n vMapUv.x+=.5*step(.5,fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913));",
+    );
+  };
+  const sprites = [0, 1, 2, 3].map((i) => {
+    const g = new T.PlaneGeometry(1, 1).translate(0, 0.473, 0),
+      uv = g.attributes.uv;
+    for (let j = 0; j < 4; j++)
+      uv.setXY(
+        j,
+        (i % 2) * 0.5 + 0.007 + 0.486 * uv.getX(j),
+        i < 2 ? 0.505 + 0.49 * uv.getY(j) : 0.006 + 0.487 * uv.getY(j),
+      );
+    return g;
+  });
+  const rock = new T.IcosahedronGeometry(1, 1),
+    pos = rock.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i),
+      y = pos.getY(i),
+      z = pos.getZ(i);
+    pos.setXYZ(
+      i,
+      x * (1 + 0.21 * Math.sin(y * 13 + z * 5)),
+      Math.min(0.72, y * 0.85) + x * 0.16,
+      z * (1 + 0.16 * Math.sin(x * 11)),
+    );
+    rock.attributes.uv.setXY(
+      i,
+      0.75 + 0.15 * x + 0.066 * z,
+      0.25 + 0.153 * y + 0.1 * z,
+    );
+  }
+  rock.computeVertexNormals();
+  const stone = new T.MeshStandardMaterial({ map: earth, color: 0xb2af96 });
+  // Spatially batch compatible props. A single box and one cylinder serve
+  // the whole network, and chunk activation stays independent of graphics.
+  const boxGeometry = new T.BoxGeometry(),
+    cylinder = new T.CylinderGeometry(0.5, 0.5, 1, 16);
+  const palette = {
+    iron: 0x445158,
+    wood: 0x885835,
+    cement: 0xbab4a8,
+    brick: 0xad5632,
+    amber: 0xffad19,
+    stone: 0x706d64,
+  };
+  const compound = new T.MeshStandardMaterial({ roughness: 0.78 });
+  const batchesBySite = new Map<string, typeof structures>();
+  for (const b of structures) {
+    const id = [Math.round(b.x / 72), Math.round(b.z / 72), b.log].join("/");
+    if (!batchesBySite.has(id)) batchesBySite.set(id, []);
+    batchesBySite.get(id)!.push(b);
+  }
+  const sites: T.InstancedMesh[] = [];
+  for (const list of batchesBySite.values()) {
+    const mesh = new T.InstancedMesh(
+      list[0].log ? cylinder : boxGeometry,
+      compound,
+      list.length,
+    );
+    list.forEach((b, i) => {
+      mesh.setMatrixAt(
+        i,
+        new T.Matrix4().compose(
+          new V(b.x, b.y, b.z),
+          b.rot,
+          b.log ? new V(b.w, b.l, b.w) : new V(b.w, b.h, b.l),
+        ),
+      );
+      mesh.setColorAt(
+        i,
+        new T.Color(palette[b.finish]).multiplyScalar(0.83 + 0.22 * seed()),
+      );
+    });
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+    sites.push(mesh);
+  }
+  const groups: { x: number; z: number; batches: T.InstancedMesh[] }[] = [];
+  populate(d, (X, Z, lists) => {
+    record(lists);
+    // Store two crossed planes per tree first, followed by extra near planes.
+    const canopy = lists[0].concat(lists[1]);
+    lists[0] = canopy
+      .filter((_, i) => i % 3 !== 2)
+      .concat(canopy.filter((_, i) => i % 3 === 2));
+    lists[1] = [];
+    const batches = lists.map((list, i) => {
+      const o = new T.InstancedMesh(
+        i === 4 ? rock : sprites[i],
+        i === 4 ? stone : i === 0 ? trees : foliage,
+        list.length,
+      );
+      list.forEach((m, j) => {
+        o.setMatrixAt(j, m);
+        const v = 0.38 + seed() * 0.46;
+        o.setColorAt(j, new T.Color(v * 0.89, v, v * 0.95));
+      });
+      o.receiveShadow = true;
+      scene.add(o);
+      return o;
+    });
+    groups.push({ x: X + 32, z: Z + 32, batches });
+  });
+
+  const bark = new T.CylinderGeometry(0.27, 0.36, 6, 18, 8);
+  for (let i = 0; i < bark.attributes.position.count; i++) {
+    const uv = bark.attributes.uv;
+    uv.setXY(i, 0.55 + 0.39 * uv.getX(i), 0.035 + 0.41 * uv.getY(i));
+  }
+  const logs = new T.InstancedMesh(bark, stone, 4),
+    log = new T.Object3D();
+  logs.castShadow = true;
+  log.rotation.x = 1.53;
+  [298, 178, -124, 65].forEach((z, i) => {
+    const x = roads(z)[0] - 5;
+    log.position.set(x, ground(x, z) + 0.19, z);
+    log.updateMatrix();
+    logs.setMatrixAt(i, log.matrix);
+  });
+  scene.add(logs);
+  const waterMat = new T.MeshStandardMaterial({
+    color: 0x314346,
+    roughness: 0.19,
+    metalness: 0.31,
+    transparent: true,
+    opacity: 0.61,
+  });
+  waterMat.onBeforeCompile = (s) => {
+    s.uniforms.tick = time;
+    s.fragmentShader =
+      "uniform float tick;\n" +
+      s.fragmentShader.replace(
+        "#include <normal_fragment_maps>",
+        "#include <normal_fragment_maps>\n normal.xy+=.026*sin(vViewPosition.xy*27.+tick*2.+sin(vViewPosition.yz*14.)); normal=normalize(normal);",
+      );
+  };
+  const water = new T.Mesh(new T.PlaneGeometry(890, 27), waterMat);
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.084;
+  scene.add(water);
+  for (const [x, z, h] of pools) {
+    const pool = new T.Mesh(new T.CircleGeometry(1, 32), waterMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.scale.set(1.99, 2.92, 1);
+    pool.position.set(x, h, z);
+    scene.add(pool);
+  }
+  // distant ridgelines
+  const mountains = new T.CylinderGeometry(1370, 1370, 1, 180, 5, true),
+    mp = mountains.attributes.position;
+  for (let i = 0; i < mp.count; i++) {
+    const a = Math.atan2(mp.getX(i), mp.getZ(i));
+    mp.setY(
+      i,
+      -490 +
+        (0.5 + mp.getY(i)) *
+          (690 + 85 * Math.sin(a * 9) + 32 * Math.cos(22 * a) + seed() * 29),
+    );
+  }
+  const shades = [];
+  for (let i = 0; i < mp.count; i++) {
+    const h = smooth(mp.getY(i), 24, 280);
+    shades.push(0.83 - 0.62 * h, 0.83 - 0.49 * h, 0.73 - 0.42 * h);
+  }
+  mountains.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
+  mountains.computeVertexNormals();
+  const peaks = new T.Mesh(
+    mountains,
+    new T.MeshBasicMaterial({
+      side: T.BackSide,
+      vertexColors: true,
+      fog: false,
+    }),
+  );
+  peaks.material.onBeforeCompile = (s) => {
+    s.uniforms.haze = { value: (scene.fog as T.FogExp2).color };
+    s.vertexShader =
+      "varying float ridge;\n" +
+      s.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\n ridge=position.y;",
+      );
+    s.fragmentShader =
+      "uniform vec3 haze;varying float ridge;\n" +
+      s.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        "outgoingLight=mix(haze,outgoingLight,smoothstep(15.,225.,ridge)*.78);\n #include <opaque_fragment>",
+      );
+  };
+  scene.add(peaks);
+  const valley = district(scene, terrain, foliage, sprites, earth);
+  const last = new V();
+  let lastQ = -1;
+  return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
+    valley(p, q, t, wet, night);
+    peaks.material.color.setScalar(1 - night * 0.986);
+    waterMat.roughness = q === 0 ? 0.46 : 0.19;
+    peaks.position.set(p.x, p.y, p.z);
+    peaks.visible = (scene.fog as T.FogExp2).density < 0.012;
+    time.value = t;
+    terrain.roughness = 0.91 - wet * 0.63;
+    terrain.color.setScalar(1 - wet * 0.4);
+    if (q === lastQ && last.distanceToSquared(p) < 4) return;
+    last.copy(p);
+    lastQ = q;
+    for (const m of sites) {
+      const dist =
+        m.boundingSphere!.center.distanceTo(p) - m.boundingSphere!.radius;
+      m.visible = dist < 170 + q * 72;
+      m.castShadow = dist < 62;
+    }
+    for (const m of chunks) {
+      const dist = m.geometry.boundingSphere!.center.distanceTo(p);
+      m.visible = dist < [190, 288, 435][q];
+      m.geometry.setIndex(
+        ids[dist < 75 + q * 30 ? 0 : dist < 150 + q * 45 ? 1 : 2],
+      );
+    }
+    for (const g of groups) {
+      const dist = Math.hypot(g.x - p.x, g.z - p.z);
+      g.batches.forEach((o, i) => {
+        o.visible =
+          i !== 1 &&
+          dist < (i < 2 ? 173 + q * 75 : i === 4 ? 131 + q * 52 : 77 + q * 26);
+        o.castShadow = dist < 92 && i !== 3;
+        o.count = Math.floor(
+          o.instanceMatrix.count *
+            (i === 2 || i === 3
+              ? [0.35, 0.7, 1][q]
+              : i === 0 && dist > 135 + q * 22
+                ? 2 / 3
+                : 1),
+        );
+      });
+    }
+  };
+}

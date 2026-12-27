@@ -1,0 +1,221 @@
+#hud,
+#hud:not([hidden]) ~ #toast {
+  font:
+    700 clamp(14px, min(1.1vw, 1.96vh), 44px)/1 "Barlow Condensed",
+    sans-serif;
+  letter-spacing: 0.055em;
+  color: #fff;
+  pointer-events: none;
+  position: fixed;
+  bottom: 4vh;
+}
+#hud:not([hidden]) ~ #toast {
+  top: auto;
+  bottom: 7vh;
+  padding: 0.62em 1em;
+  text-transform: uppercase;
+  font-size: clamp(17px, 1.3vw, 52px);
+}
+#hud {
+  --green: #77edab;
+  --muted: #aab4b8;
+  --warning: #ff5651;
+  left: 2.8vw;
+  right: 2.8vw;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.transfer,
+.instruments {
+  background: linear-gradient(115deg, #081012ed, #0a1014ce);
+  border: 1px solid #ffffff38;
+  border-radius: 0.36em;
+  padding: 1em 1.22em;
+  box-shadow: 0 0.25em 0.9em #0003;
+}
+#hud kbd {
+  display: inline-block;
+  font:
+    500 0.77em/1.52 Inter,
+    sans-serif;
+  background: #ffffff0b;
+  color: #d0d6da;
+  border: 1px solid #ffffff45;
+  border-radius: 0.24em;
+  min-width: 1.76em;
+  padding: 0 0.3em;
+  text-align: center;
+  vertical-align: middle;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.transfer,
+.drive-data > div,
+.signals,
+.signals > div,
+.readings,
+.velocity,
+.shift {
+  display: flex;
+  align-items: center;
+}
+.transfer > svg {
+  width: 4.4em;
+  color: var(--green);
+  fill: currentColor;
+}
+#hud .off {
+  color: #727e83;
+  fill: currentColor;
+}
+.tyre.sliding {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.drive-data {
+  margin-left: 1em;
+  padding-left: 1em;
+  border-left: 1px solid #ffffff30;
+  width: 9.2em;
+}
+.drive-data > div {
+  gap: 0.65em;
+}
+.drive-data b {
+  font-size: 1.68em;
+}
+#drive,
+#lights.active {
+  color: var(--green);
+}
+#range.low,
+#slip.active {
+  color: var(--accent);
+}
+#code {
+  margin-left: auto;
+  font-size: 1.15em;
+  border: 1px solid #ffffff45;
+  padding: 0.12em 0.3em;
+}
+#range {
+  margin: 0.22em 0;
+}
+#slip {
+  color: var(--muted);
+  margin-top: 0.35em;
+}
+#slip svg {
+  width: 1.4em;
+}
+.instruments {
+  width: 23em;
+  padding-bottom: 0.72em;
+}
+.scale {
+  height: 1.35em;
+  position: relative;
+  color: #d4dcdf;
+}
+.scale b {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 0.93em;
+}
+.scale b:last-child,
+#parking.active {
+  color: var(--warning);
+}
+.tach {
+  height: 0.68em;
+  background: linear-gradient(
+    to right,
+    #ffffff38 var(--red),
+    var(--warning) var(--red)
+  );
+  mask: repeating-linear-gradient(100deg, black 0 2.05%, transparent 2.1% 2.5%);
+  transform: skewX(-9deg);
+}
+#fill {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 65ms linear;
+}
+#fill.limit {
+  background: var(--warning);
+}
+.readings,
+.signals {
+  justify-content: space-between;
+}
+.readings {
+  margin: 0.44em 0 0.65em;
+}
+.velocity,
+.shift {
+  gap: 0.72em;
+}
+.velocity {
+  color: var(--muted);
+  line-height: 1.45;
+}
+#rpm {
+  color: white;
+}
+#speed,
+#gear {
+  font: italic 900 4.6em/0.97 "Barlow Condensed";
+  letter-spacing: -0.02em;
+  color: white;
+}
+.shift {
+  border-left: 1px solid #ffffff38;
+  padding-left: 0.6em;
+  width: 9.25em;
+}
+#gear {
+  color: var(--accent);
+  font-size: 3.6em;
+  min-width: 0.58em;
+  text-align: center;
+}
+#mode {
+  font-size: 1.16em;
+  vertical-align: middle;
+}
+#shifts {
+  margin-top: 0.44em;
+  color: var(--muted);
+}
+#shifts.enabled {
+  color: white;
+}
+#shifts.enabled kbd {
+  color: var(--accent);
+}
+#shifts.top kbd:last-child,
+#shifts.reverse kbd:first-child {
+  opacity: 0.48;
+}
+.signals {
+  border-top: 1px solid #ffffff30;
+  padding-top: 0.65em;
+  color: var(--muted);
+}
+.signals > div {
+  gap: 0.48em;
+}
+.signals svg {
+  width: 1.85em;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+@media (max-width: 1050px) {
+  #hud:not([hidden]) ~ #toast {
+    bottom: calc(4vh + 175px);
+  }
+}

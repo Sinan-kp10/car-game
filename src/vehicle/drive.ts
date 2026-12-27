@@ -1,0 +1,332 @@
+import type { Traffic } from "../traffic/traffic.ts";
+import { valleyGrid, nx, nz, startTown, south } from "../world/valley.ts";
+import { Recovery } from "./recovery.ts";
+import { controls } from "../input/bindings.ts";
+import R from "@dimforge/rapier3d-compat";
+import { Vector3 as V, Quaternion as Q } from "three";
+import {
+  surface,
+  clamp,
+  ground,
+  bridge,
+  n,
+  size,
+  elevations,
+} from "../world/map.ts";
+export const dt = 1 / 120,
+  radius = 0.483,
+  ratios = [-3.54, 0, 3.8, 2.25, 1.57, 1.13, 0.86, 0.69];
+export const forwardGears = ratios.length - 2;
+export const maxRpm = 6200,
+  torqueCutoff = 6050;
+export const powered = (z: number, four: boolean) => z > 0 || four;
+const mass = 2080,
+  spring = 40000,
+  damping = 4700;
+const grip = {
+  asphalt: 1.14,
+  deep: 0.46,
+  clay: 0.61,
+  gravel: 0.812,
+  sand: 0.68,
+  concrete: 1.08,
+  grass: 0.7,
+  mud: 0.55,
+  dirt: 0.95,
+  water: 0.65,
+  rock: 1.18,
+  wood: 0.91,
+};
+const drag = {
+  asphalt: 0.014,
+  deep: 0.196,
+  clay: 0.135,
+  gravel: 0.054,
+  sand: 0.107,
+  concrete: 0.016,
+  grass: 0.052,
+  mud: 0.12,
+  dirt: 0.027,
+  water: 0.14,
+  rock: 0.04,
+  wood: 0.02,
+};
+export const spawn = startTown;
+export class Drive {
+  world = new R.World(new V(0, -9.81, 0));
+  body: R.RigidBody;
+  position = new V();
+  rotation = new Q();
+  prev = new V();
+  oldQ = new Q();
+  wheels = [-1, 1, -1, 1].map((s, i) => ({
+    x: s * 0.944,
+    z: i < 2 ? -1.44 : 1.44,
+    travel: 0.4,
+    spin: 0,
+    slip: 0,
+    contact: false,
+    kind: "dirt" as keyof typeof grip,
+    point: new V(),
+  }));
+  justReset = true;
+  traffic?: Traffic;
+  trafficQuality = 1;
+  gear = 1;
+  manual = false;
+  four = true;
+  low = false;
+  lights = false;
+  parking = false;
+  braking = false;
+  wet = 0;
+  steer = 0;
+  throttle = 0;
+  speed = 0;
+  rpm = 850;
+  shift = 0;
+  impact = 0;
+  safe = spawn;
+  private recovery = new Recovery();
+  distance = 0;
+  duration = 0;
+  recover() {
+    this.safe = this.recovery.choose(this, spawn);
+    const gear = this.gear;
+    this.reset();
+    if (this.manual) this.gear = Math.min(1, gear);
+  }
+  syncObstacles = () => {};
+  heights = elevations();
+  constructor() {
+    const heights = this.heights;
+    const w = this.world;
+    w.timestep = dt;
+    w.createCollider(
+      R.ColliderDesc.heightfield(n, n, heights, new V(size, 1, size)),
+    );
+    w.createCollider(
+      R.ColliderDesc.cuboid(2.65, 0.14, 9).setTranslation(0, 1.53, 0),
+    );
+    w.createCollider(
+      R.ColliderDesc.heightfield(
+        nz,
+        nx,
+        valleyGrid(),
+        new V(nx * 2, 1, nz * 2),
+      ).setTranslation(0, 0, 448 + nz),
+    );
+    this.body = w.createRigidBody(
+      R.RigidBodyDesc.dynamic()
+        .setCcdEnabled(true)
+        .setAngularDamping(0.52)
+        .setAdditionalMassProperties(
+          mass,
+          new V(),
+          new V(3200, 3400, 970),
+          new Q(),
+        ),
+    );
+    for (const [x, y, z, h] of [
+      [0.96, 0.31, 2.28, 0.03],
+      [0.85, 0.34, 1.58, 0.68],
+    ]) {
+      w.createCollider(
+        R.ColliderDesc.roundCuboid(x, y, z, 0.075)
+          .setDensity(0)
+          .setFriction(0.52)
+          .setTranslation(0, h, h > 0.5 ? 0.55 : 0),
+        this.body,
+      );
+    }
+    this.reset(true);
+  }
+  reset(full = false) {
+    if (full) {
+      this.traffic?.reset(this);
+      this.safe = spawn;
+      this.recovery.clear(spawn);
+      this.distance = this.duration = 0;
+      this.four = true;
+      this.low = this.lights = false;
+    }
+    const { x, z, yaw } = this.safe;
+    let h = ground(x, z);
+    for (let a = -1; a <= 1; a++)
+      for (let b = -2; b <= 2; b++) {
+        const X = x + a * Math.cos(yaw) + b * Math.sin(yaw),
+          Z = z - a * Math.sin(yaw) + b * Math.cos(yaw);
+        h = Math.max(h, ground(X, Z), bridge(X, Z) ? 1.67 : -Infinity);
+      }
+    this.position.set(x, h + 1.03, z);
+    this.rotation.setFromAxisAngle(new V(0, 1, 0), yaw);
+    this.prev.copy(this.position);
+    this.oldQ.copy(this.rotation);
+    this.body.setTranslation(this.position, true);
+    this.body.setRotation(this.rotation, true);
+    this.body.setLinvel(new V(), true);
+    this.body.setAngvel(new V(), true);
+    this.justReset = true;
+    this.impact = 0;
+    this.parking = this.braking = false;
+    this.speed = this.throttle = this.steer = this.shift = 0;
+    for (const t of this.wheels) {
+      t.spin = t.slip = 0;
+      t.contact = false;
+      t.travel = 0.4;
+      t.point.set(0, 0, 0);
+      t.kind = "dirt";
+    }
+    this.gear = 1;
+    this.rpm = 850;
+    this.syncObstacles();
+    this.world.step();
+    this.body.setLinvel(new V(), true);
+    this.body.setAngvel(new V(), true);
+  }
+  change(g: number) {
+    const next = clamp(g, -1, forwardGears);
+    if (next === this.gear)
+      return g < -1 ? "Already in reverse" : "Already in top gear";
+    if (next * this.speed < 0 && Math.abs(this.speed) > 1)
+      return "Slow down to change direction";
+    this.gear = next;
+    this.shift = 0.21;
+  }
+  tick(k: Set<string>) {
+    this.justReset = false;
+    this.traffic?.tick(this, dt, this.trafficQuality);
+    this.syncObstacles();
+    const b = this.body,
+      w = this.world,
+      q = this.rotation,
+      p = this.position;
+    this.prev.copy(p);
+    this.oldQ.copy(q);
+    const vel = new V().copy(b.linvel()),
+      up = new V(0, 1, 0).applyQuaternion(q),
+      front = new V(0, 0, -1).applyQuaternion(q);
+    const speed = (this.speed = vel.dot(front)),
+      v = Math.abs(speed);
+    this.impact *= 0.95;
+    const W = k.has("KeyW"),
+      S = k.has("KeyS");
+    this.parking = k.has(controls.parking);
+    this.shift = Math.max(0, this.shift - dt);
+    if (!this.manual && !this.shift) {
+      if (S && !W && speed < 0.38) this.change(-1);
+      else if (W && speed > -0.38 && this.gear < 1) this.change(1);
+      else if (this.gear > 0 && this.rpm > 5050) this.change(this.gear + 1);
+      else if (this.gear > 1 && this.rpm < 1950) this.change(this.gear - 1);
+    }
+    this.braking = this.manual
+      ? S
+      : (S && this.gear >= 0) || (W && this.gear < 0);
+    const gas = this.manual ? W : this.gear < 0 ? S : W;
+    this.throttle += ((gas && !this.braking ? 1 : 0) - this.throttle) * dt * 9;
+    this.steer +=
+      (((+k.has("KeyA") - +k.has("KeyD")) * 0.59) / (1 + 0.006 * v * v) -
+        this.steer) *
+      dt *
+      6;
+    const ratio = ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
+    let slip = 0;
+    for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
+    this.rpm +=
+      (clamp(
+        ratio
+          ? (Math.abs(speed * ratio) * 9.55) / radius +
+              this.throttle * (600 + slip * 1700)
+          : 850 + this.throttle * 5250,
+        850,
+        maxRpm,
+      ) -
+        this.rpm) *
+      dt *
+      10;
+    const torque =
+      (405 - 0.000013 * (this.rpm - 3200) ** 2) *
+      this.throttle *
+      clamp((torqueCutoff - this.rpm) / 700, 0, 1);
+    const power =
+      (this.shift ? 0 : (torque * ratio * 0.89) / radius) / (this.four ? 4 : 2);
+    b.applyImpulse(vel.clone().multiplyScalar(-dt * vel.length() * 0.84), true);
+    for (const t of this.wheels) {
+      const origin = new V(t.x, 0.23, t.z).applyQuaternion(q).add(p);
+      const hit = w.castRayAndGetNormal(
+        new R.Ray(origin, up.clone().negate()),
+        1.27,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        b,
+      );
+      t.contact = !!hit;
+      if (!hit) {
+        t.travel = 0.58;
+        t.spin -= (dt * speed) / radius;
+        t.slip = 0;
+        continue;
+      }
+      const length = hit.timeOfImpact - 0.23 - radius;
+      t.travel = clamp(length, 0.18, 0.58);
+      const pt = t.point.copy(origin).addScaledVector(up, -hit.timeOfImpact);
+      const normal = new V().copy(hit.normal);
+      if (normal.dot(up) < 0.25) continue;
+      const f = front
+        .clone()
+        .applyAxisAngle(up, t.z < 0 ? this.steer : 0)
+        .projectOnPlane(normal)
+        .normalize();
+      const side = f.clone().cross(normal);
+      const local = new V().copy(b.velocityAtPoint(pt));
+      const load = clamp(
+        (0.525 - length) * spring - damping * local.dot(normal),
+        0,
+        22500,
+      );
+      const type = (t.kind = surface(pt.x, pt.z, pt.y));
+      const limit =
+        load *
+        grip[type] *
+        (1 -
+          this.wet *
+            (type === "asphalt" ? 0.4 : type === "rock" ? 0.48 : 0.23));
+      const longitudinal = local.dot(f),
+        lateral = local.dot(side);
+      const locked = t.z > 0 && this.parking;
+      const drive = powered(t.z, this.four) ? power : 0;
+      const resistance =
+        load * drag[type] +
+        (ratio ? Math.abs(ratio) * 22 * (1 - this.throttle) : 0);
+      let fx = drive - clamp(longitudinal * 8500, -resistance, resistance);
+      if (this.braking || locked) fx = -longitudinal * 14500;
+      let fy = -lateral * (locked ? 1800 : 12500);
+      const scale = Math.min(1, limit / (Math.hypot(fx, fy) + 0.001));
+      t.slip = (1 - scale) * Math.min(1, Math.abs(drive) / 3000);
+      if (!locked)
+        t.spin -=
+          (dt * (longitudinal + t.slip * Math.sign(drive) * 4)) / radius;
+      const impulse = normal
+        .multiplyScalar(load)
+        .addScaledVector(f, fx * scale)
+        .addScaledVector(side, fy * scale);
+      b.applyImpulseAtPoint(impulse.multiplyScalar(dt), pt, true);
+    }
+    w.step();
+    p.copy(b.translation());
+    q.copy(b.rotation());
+    this.impact = Math.max(this.impact, vel.distanceTo(b.linvel()));
+    this.duration += dt;
+    this.distance += Math.hypot(this.prev.x - p.x, this.prev.z - p.z);
+    this.recovery.sample(this, dt, up.y, front);
+    if (
+      p.y < (p.z > 448 ? -340 : -10) ||
+      Math.abs(p.x) > 422 ||
+      p.z < -422 ||
+      p.z > south - 24
+    )
+      this.recover();
+  }
+}

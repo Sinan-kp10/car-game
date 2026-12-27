@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+.vite/
+artifacts/
+test-results/
+playwright-report/
+generated-screenshots/
+*.zip
+.env
+.env.local

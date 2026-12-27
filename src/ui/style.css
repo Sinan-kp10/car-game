@@ -1,0 +1,370 @@
+@import "@fontsource/barlow-condensed/latin-900-italic.css";
+@import "@fontsource/barlow-condensed/latin-700.css";
+@import "@fontsource/inter/latin-500.css";
+* {
+  box-sizing: border-box;
+}
+body {
+  --accent: #ff921e;
+  --pad: 6.5vw;
+  --unit: min(1vw, 1.8vh);
+  font:
+    500 15px Inter,
+    sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+[hidden] {
+  display: none !important;
+}
+canvas,
+#art,
+main,
+aside {
+  position: absolute;
+  inset: 0;
+}
+canvas {
+  z-index: -3;
+}
+#art {
+  z-index: -2;
+  background: center/cover url(/assets/menu.png);
+  animation: breathe 24s ease-in-out infinite alternate;
+}
+@keyframes breathe {
+  to {
+    transform: scale(1.035) translateX(-0.4%);
+  }
+}
+main {
+  background:
+    linear-gradient(90deg, #070c09b8, transparent 57%),
+    linear-gradient(0deg, #050908c9, transparent 23%);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--pad);
+}
+#home {
+  margin-top: -4vh;
+}
+.brand {
+  width: calc(34 * var(--unit));
+  margin-bottom: 6.5vh;
+}
+.brand img {
+  display: block;
+  width: 29%;
+  margin: 0 0 0.45vh 2%;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font: italic 900 calc(8.25 * var(--unit))/0.9 "Barlow Condensed";
+  letter-spacing: -0.023em;
+  margin-left: -0.025em;
+  color: #f8f6eb;
+}
+span {
+  color: var(--accent);
+}
+.brand p {
+  font: 700 calc(1.32 * var(--unit)) "Barlow Condensed";
+  letter-spacing: 0.34em;
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: 1.65vh 0 0 1%;
+  white-space: nowrap;
+}
+.brand p:before,
+.brand p:after {
+  content: "";
+  height: 2px;
+  background: var(--accent);
+  flex: 1;
+}
+#items {
+  width: calc(21 * var(--unit));
+  display: grid;
+  gap: 1.22vh;
+}
+button,
+select {
+  cursor: pointer;
+  border: 0;
+  color: inherit;
+}
+button {
+  background: #131814c9;
+  font: 700 clamp(18px, 1.65vw, 34px) "Barlow Condensed";
+  text-transform: uppercase;
+  letter-spacing: 0.064em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background 0.18s,
+    transform 0.18s,
+    color 0.18s;
+}
+#items button {
+  justify-content: flex-start;
+  gap: 1.28vw;
+  padding: 0 1.8vw;
+  height: clamp(42px, 7.25vh, 90px);
+  clip-path: polygon(3.3% 0, 100% 0, 96.7% 100%, 0 100%);
+  background: linear-gradient(95deg, #252a28eb, #141a18b8);
+  border-block: 1px solid #ffffff26;
+}
+#items button svg {
+  width: 1em;
+  height: 1em;
+  stroke-width: 2;
+}
+#items button:first-child,
+.primary {
+  background: var(--accent);
+  color: #151712;
+}
+#items button:first-child svg:first-child {
+  fill: currentColor;
+  stroke-width: 1;
+}
+#items button svg:last-child:not(:first-child) {
+  margin-left: auto;
+  opacity: 0.78;
+}
+button:hover,
+button:focus-visible,
+#items button:hover,
+#items button:focus-visible {
+  color: #101510;
+  background: #ffad45;
+  outline: none;
+}
+#items button:hover,
+#items button:focus-visible {
+  transform: translateX(8px);
+}
+footer,
+#where,
+#utilities {
+  display: flex;
+  align-items: center;
+}
+footer {
+  position: absolute;
+  bottom: 5.4vh;
+  left: var(--pad);
+  right: 4vw;
+  justify-content: space-between;
+}
+#where {
+  gap: 13px;
+  font: 700 clamp(15px, 1.27vw, 24px) "Barlow Condensed";
+  letter-spacing: 0.12em;
+}
+#where svg {
+  color: var(--accent);
+  width: 1.55em;
+  height: 1.55em;
+}
+small {
+  display: block;
+  color: #dbddd6;
+  font: 500 clamp(12px, 0.94vw, 18px) Inter;
+  letter-spacing: 0.04em;
+  margin-top: 3px;
+}
+#utilities {
+  gap: 12px;
+}
+#utilities small {
+  margin: 0 12px;
+  color: #cbcfc8;
+}
+#utilities button {
+  height: clamp(38px, 3.17vw, 60px);
+  aspect-ratio: 1;
+  border: 1px solid #ffffff63;
+  background: #1215139e;
+}
+#utilities button:hover {
+  color: var(--accent);
+  border-color: currentColor;
+}
+#utilities svg {
+  width: 52%;
+  height: 52%;
+}
+aside,
+#load {
+  display: grid;
+  place-items: center;
+  background: #080e0ac9;
+  backdrop-filter: blur(9px);
+}
+article {
+  width: min(580px, 94vw);
+  background: #171d1af5;
+  padding: 3.8vh 36px;
+  border-top: 3px solid var(--accent);
+  max-height: 96vh;
+  overflow: auto;
+  box-shadow: 0 20px 70px #0008;
+}
+h2 {
+  font: italic 900 46px/0.95 "Barlow Condensed";
+  text-transform: uppercase;
+  margin-bottom: 3vh;
+}
+article p {
+  line-height: 1.7;
+  color: #dfe1da;
+}
+label,
+nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+label {
+  height: clamp(32px, 5.6vh, 56px);
+  border-top: 1px solid #ffffff15;
+  font-size: 14px;
+}
+select,
+input {
+  accent-color: var(--accent);
+  width: 44%;
+  font: inherit;
+  background: #303832;
+  padding: 5px;
+  border: none;
+}
+input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+}
+nav {
+  margin-top: 3vh;
+}
+article button {
+  padding: 10px 17px;
+  background: #303833;
+  font-size: 18px;
+  flex: 1;
+}
+kbd {
+  color: var(--accent);
+  font: bold 15px monospace;
+}
+#load {
+  position: fixed;
+  inset: 0;
+  font: italic 900 64px "Barlow Condensed";
+  align-content: center;
+  gap: 20px;
+}
+progress {
+  accent-color: var(--accent);
+  width: 270px;
+  height: 7px;
+}
+#load div,
+#toast,
+pre {
+  font: 500 14px Inter;
+}
+#toast,
+pre {
+  position: fixed;
+  background: #0c110fe6;
+  padding: 12px 20px;
+  pointer-events: none;
+}
+#toast {
+  top: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+  border-bottom: 2px solid var(--accent);
+  white-space: nowrap;
+}
+#toast:empty {
+  display: none;
+}
+pre {
+  top: 2%;
+  left: 2%;
+  font: 14px/1.55 monospace;
+}
+main.paused {
+  background: #09100b99;
+  backdrop-filter: blur(5px);
+}
+.paused #items {
+  width: 310px;
+}
+.paused #home {
+  margin: 0;
+}
+@media (max-aspect-ratio: 3/2) {
+  #art {
+    background-position: 62% center;
+  }
+  main {
+    --pad: 4vw;
+  }
+}
+.about strong {
+  color: var(--accent);
+  letter-spacing: 0.17em;
+  font: 700 1.15em "Barlow Condensed";
+}
+.about p,
+article > p {
+  line-height: 1.65;
+  color: #e0e2dc;
+  text-transform: none;
+}
+article:has(.about) h2 {
+  font-style: italic;
+  font-weight: 900;
+  font-size: 3.6em;
+  margin-bottom: 0.06em;
+}
+.inside .transfer,
+.inside .instruments {
+  font-size: 0.7em;
+}
+@media (min-width: 1100px) {
+  .inside .scale,
+  .inside .tach,
+  .inside .transfer > svg,
+  .inside .readings {
+    display: none;
+  }
+  .inside .instruments,
+  .inside .transfer {
+    width: auto;
+    min-width: 0;
+    padding: 0.55em 0.85em;
+  }
+  .inside .signals {
+    margin: 0;
+  }
+}
+
+article .about p {
+  margin: 1.05em 0;
+}
+.about strong {
+  display: block;
+  margin-top: 0.5em;
+}

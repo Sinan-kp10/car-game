@@ -1,0 +1,32 @@
+{
+  "name": "trailforge",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --experimental-strip-types tests/tests.mjs && node --experimental-strip-types tests/routes.mjs && node --experimental-strip-types tests/trail-test.mjs && node --experimental-strip-types tests/gps-test.mjs",
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "test:valley": "node tests/traffic-test.mjs && node tests/journey.mjs --traffic",
+    "format": "prettier --write src tests",
+    "typecheck": "tsc --noUnusedLocals --noUnusedParameters"
+  },
+  "keywords": [],
+  "author": "",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.0",
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/inter": "^6.0.1",
+    "lucide": "^1.96.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}

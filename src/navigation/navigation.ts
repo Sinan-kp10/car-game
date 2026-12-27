@@ -1,0 +1,456 @@
+import { south, bends, sites, pass, region } from "../world/valley.ts";
+import { trials } from "../world/trials";
+import { Guide, distanceXZ, junctions } from "./gps.ts";
+import { trails, bridges } from "../world/network.ts";
+import { half, projection, type Point } from "./atlas";
+import { size, clamp, stream } from "../world/map";
+import { spawn, type Drive } from "../vehicle/drive";
+import {
+  createElement,
+  LocateFixed,
+  Maximize,
+  Trash2,
+  X,
+  MapPin,
+} from "lucide";
+import "./navigation.css";
+const landmarks: [number, number, string][] = [
+  [-247, -351, "▲ CROWN SUMMIT"],
+  [-305, 199, "LOG CAMP"],
+  [278, 263, "TEST YARD"],
+  [-318, -102, "QUARRY"],
+  [324, -289, "LOOKOUT"],
+  [-105, 50, "SWAMP"],
+  [0, -320, "NORTH GATE"],
+];
+const distance = (m: number) =>
+  m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m) + " m";
+export function navigation(
+  hud: HTMLElement,
+  base: HTMLCanvasElement,
+  d: Drive,
+  close: () => void,
+  signal: AbortSignal,
+  notify: (message: string) => void,
+) {
+  const guide = new Guide();
+  const mini = document.createElement("div");
+  mini.className = "mini";
+  mini.innerHTML = "<canvas></canvas><b>N</b><div><kbd>TAB</kbd> MAP</div>";
+  hud.prepend(mini);
+  const range = document.createElement("div");
+  range.className = "way";
+  range.append(createElement(MapPin), document.createElement("b"));
+  hud.append(range);
+  const panel = document.createElement("div");
+  panel.id = "atlas";
+  panel.hidden = true;
+  panel.innerHTML = `<section><small>TRAILFORGE &nbsp; / &nbsp; NAVIGATION</small><h2>Ember Range</h2>
+ <p id="altitude"></p>
+ <div class="key"><i>▲</i>Vehicle<i>◆</i>Waypoint<i>⚑</i>Start<i></i>Main road<i></i>Stream<i></i>Trail<i></i>Difficult<i></i>Extreme<i></i>Bridge<i></i>GPS<i>⚑</i>Timed start</div>
+ <p id="destination"></p>
+ <div id="mapActions"></div>
+ <p>Click to set a waypoint<br>Scroll to zoom · Drag to pan<br>Tab or Esc to close</p></section>
+ <div class="chart"><canvas></canvas><b>N</b><div class="scaleBar"></div></div>`;
+  document.body.append(panel);
+  const get = (id: string) => panel.querySelector<HTMLElement>(id)!;
+  const action = (text: string, icon: typeof X, click: () => void) => {
+    const btn = document.createElement("button");
+    btn.append(createElement(icon), text);
+    btn.onclick = click;
+    get("#mapActions").append(btn);
+    return btn;
+  };
+  const destinations = document.createElement("select");
+  destinations.setAttribute("aria-label", "Navigate to landmark");
+  const stops = [...sites, ...landmarks];
+  destinations.add(new Option("Choose destination", ""));
+  stops.forEach((a, i) => destinations.add(new Option(a[2], String(i))));
+  get("#mapActions").prepend(destinations);
+  destinations.onchange = () => {
+    if (!destinations.value) return;
+    const [x, z] = stops[Number(destinations.value)];
+    waypoint = { x, z };
+    guide.set(d.position, waypoint);
+    destinations.value = "";
+    draw(true);
+  };
+  const full = panel.querySelector("canvas")!,
+    small = mini.querySelector("canvas")!;
+  let waypoint: Point | undefined,
+    center = { x: 0, z: (south - half) / 2 },
+    zoom = 1,
+    drag:
+      | { id: number; x: number; y: number; origin: Point; moved: boolean }
+      | undefined;
+  const reset = () => {
+    center = { x: 0, z: (south - half) / 2 };
+    zoom = 1;
+    draw(true);
+  };
+  action("Center vehicle", LocateFixed, () => {
+    zoom = Math.max(zoom, 6);
+    center = { x: d.position.x, z: d.position.z };
+    draw(true);
+  });
+  action("Fit world", Maximize, reset);
+  const remove = action("Clear waypoint", Trash2, () => {
+    waypoint = undefined;
+    guide.set(d.position, undefined);
+    draw(true);
+  });
+  action("Close map", X, close);
+  function dimensions() {
+    const width = full.clientWidth,
+      height = full.clientHeight,
+      scale = (Math.min(width, height) * zoom) / (south + half);
+    return {
+      ...projection(center, width, height, scale),
+      scale,
+      width,
+      height,
+    };
+  }
+  const arrow = new Path2D("M0 -12 L9 10 L0 6 L-9 10 Z");
+  function draw(big: boolean) {
+    const canvas = big ? full : small;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    if (!w || !h) return;
+    const pixels = Math.min(2, devicePixelRatio * 1.25);
+    if (
+      canvas.width !== Math.round(w * pixels) ||
+      canvas.height !== Math.round(h * pixels)
+    ) {
+      canvas.width = Math.round(w * pixels);
+      canvas.height = Math.round(h * pixels);
+    }
+    const c = canvas.getContext("2d")!,
+      scale = big ? dimensions().scale : w / 156;
+    c.setTransform(pixels, 0, 0, pixels, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const { screen } = projection(big ? center : d.position, w, h, scale);
+    const [x, y] = screen({ x: -half, z: -half });
+    c.drawImage(base, x, y, scale * size, scale * (south + half));
+    const unit = clamp(innerHeight / 900, 0.85, 2.2);
+    const [px, py] = screen(d.position);
+    function text(t: string, p: Point, color = "#fff2d3", off = 0) {
+      const [a, b] = screen(p);
+      c.textAlign = "center";
+      c.font =
+        "700 " + Math.round((big ? 18 : 15) * unit) + 'px "Barlow Condensed"';
+      c.lineJoin = "round";
+      c.lineWidth = 4 * unit;
+      c.strokeStyle = "#101914";
+      c.strokeText(t, a, b + off);
+      c.fillStyle = color;
+      c.fillText(t, a, b + off);
+    }
+
+    const path = guide.path;
+    if (waypoint && path) {
+      c.save();
+      c.lineJoin = c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(...(screen(guide.cursor) as [number, number]));
+      for (let i = guide.index + 1; i < path.steps.length; i++) {
+        const [x, y] = screen(path.steps[i]);
+        c.lineTo(x, y);
+        if (!big && (x < -10 || x > w + 10 || y < -10 || y > h + 10)) break;
+      }
+      c.lineWidth = 7.4 * unit;
+      c.strokeStyle = "#402208";
+      c.stroke();
+      c.lineWidth = 4.6 * unit;
+      c.strokeStyle = "#ff991b";
+      c.stroke();
+      c.setLineDash([5 * unit, 4 * unit]);
+      c.strokeStyle = "#fff0ab";
+      c.lineWidth = 2.1 * unit;
+      const dash = (a: Point, b: Point) => {
+        const [x, y] = screen(a),
+          [u, v] = screen(b);
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(u, v);
+        c.stroke();
+      };
+      if (distanceXZ(guide.cursor, d.position) > 4)
+        dash(d.position, guide.cursor);
+      if (path.end.d > path.end.link.road.width) dash(path.end.p, waypoint);
+      c.restore();
+    }
+    if (!big || zoom > 2.4)
+      for (const trial of trials) {
+        const [x, y] = screen(trial.gates[0]);
+        if (x < 0 || y < 0 || x > w || y > h) continue;
+        c.save();
+        c.translate(x, y);
+        c.scale(unit, unit);
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(0, -16);
+        c.lineTo(12, -12);
+        c.lineTo(0, -7);
+        c.strokeStyle = "#152321";
+        c.lineWidth = 3;
+        c.stroke();
+        c.fillStyle = "#ffac35";
+        c.fill();
+        c.restore();
+      }
+    if (!big || zoom > 1.7)
+      for (const j of junctions) {
+        const [x, y] = screen(j);
+        if (x < 0 || x > w || y < 0 || y > h) continue;
+        c.fillStyle = "#263327";
+        c.strokeStyle = "#ffe4b9";
+        c.lineWidth = 1.5 * unit;
+        c.beginPath();
+        c.arc(x, y, (big ? 2.65 : 3.35) * unit, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+      }
+    if (!big) {
+      for (const [x, z, t] of landmarks)
+        if (Math.hypot(x - d.position.x, z - d.position.z) < 60)
+          text(t, { x, z }, "#ffe7b2", -10 * unit);
+    }
+    if (big) {
+      if (zoom < 2.5) {
+        for (const [z, t] of [
+          [0, "HIGHLAND FOREST"],
+          [830, "VALLEY PASS"],
+          [1550, "ORCHARD FIELDS"],
+          [2040, "CEDAR VALE"],
+        ] as const)
+          text(t, { x: 0, z });
+      } else {
+        for (const [x, z, t] of sites)
+          if (zoom > 4 || z < 2000 || t === "CEDAR VALE")
+            text(t, { x, z }, "#fff2c1", -12 * unit);
+        for (const [i, b] of bends.entries())
+          text("0" + (i + 1), pass[b.mid], "#ffc963");
+        for (const [x, z, t] of landmarks)
+          text(t, { x, z }, "#fff0cf", -10 * unit);
+        for (const { x } of bridges)
+          text(
+            x === 0 ? "BRIDGE" : x < 0 ? "TIMBER" : "TRUSS",
+            { x, z: 0 },
+            "#dfebe7",
+            -13 * unit,
+          );
+        for (const x of [-226, -105, 110, 210])
+          text("FORD", { x, z: stream(x) }, "#91eaff", -13 * unit);
+        for (const [id, fraction] of [
+          [0, 0.69],
+          [1, 0.71],
+          [2, 0.71],
+          [4, 0.5],
+          [6, 0.47],
+          [10, 0.5],
+          [13, 0.46],
+          [17, 0.57],
+        ]) {
+          const t = trails[id],
+            p = t.points[Math.floor(t.points.length * fraction)];
+          text(t.name.toUpperCase(), p, "#f3e8cf", -8 * unit);
+        }
+        if (zoom > 4)
+          for (const trail of trails.slice(3)) {
+            if ([4, 6, 10, 13, 17, 19, 20].includes(trail.id)) continue;
+            const p = trail.points[Math.floor(trail.points.length * 0.5)];
+            text(trail.name.toUpperCase(), p);
+          }
+      }
+      const length =
+        [500, 200, 100, 50, 25, 10, 5].find((m) => m * scale < w * 0.26) ?? 5;
+      const bar = get(".scaleBar");
+      bar.style.width = length * scale + "px";
+      bar.textContent = length + " m";
+      get("#altitude").textContent =
+        "Elevation " + Math.round(d.position.y + 296) + " m  ·  10 m contours";
+      remove.disabled = !waypoint;
+      get("#destination").textContent = !waypoint
+        ? "No waypoint selected"
+        : !path
+          ? "No connected route available"
+          : distance(guide.remaining) +
+            " by road" +
+            (path.end.d > path.end.link.road.width
+              ? " + " + distance(path.end.d) + " off-road · check terrain"
+              : "") +
+            (distanceXZ(d.position, guide.cursor) > 5 ? " · rejoin trail" : "");
+    }
+    const [sx, sy] = screen(spawn);
+    c.fillStyle = "#fff";
+    c.strokeStyle = "#17271d";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(sx, sy + 6 * unit);
+    c.lineTo(sx, sy - 10 * unit);
+    c.lineTo(sx + 12 * unit, sy - 6 * unit);
+    c.lineTo(sx, sy - 2 * unit);
+    c.fill();
+    c.stroke();
+    if (big) text("START", spawn, "#fff", 29 * unit);
+    if (waypoint) {
+      let [a, b] = screen(waypoint);
+      const dist = Math.hypot(
+        waypoint.x - d.position.x,
+        waypoint.z - d.position.z,
+      );
+      if (!big) {
+        const f = Math.max(1, Math.hypot(a - px, b - py) / (w * 0.32));
+        a = px + (a - px) / f;
+        b = py + (b - py) / f;
+        const off = path && path.end.d > path.end.link.road.width;
+        const readout = !path
+          ? "No connected route available"
+          : off && guide.remaining < 6
+            ? distance(dist) + " · Off-road · check terrain"
+            : distance(guide.remaining) +
+              " · " +
+              (distanceXZ(d.position, guide.cursor) > 6
+                ? "Rejoin trail"
+                : guide.turn()) +
+              (off ? " + " + distance(path.end.d) + " off-road" : "");
+        if (range.lastElementChild!.textContent !== readout)
+          range.lastElementChild!.textContent = readout;
+      }
+      c.save();
+      c.translate(a, b);
+      c.rotate(Math.PI / 4);
+      c.fillStyle = "#ff8b16";
+      c.strokeStyle = "#fff";
+      c.lineWidth = 2;
+      c.fillRect(-7 * unit, -7 * unit, 14 * unit, 14 * unit);
+      c.strokeRect(-7 * unit, -7 * unit, 14 * unit, 14 * unit);
+      c.restore();
+    }
+    range.hidden = !waypoint;
+    const q = d.rotation;
+    c.save();
+    c.translate(px, py);
+    c.rotate(
+      Math.atan2(-2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)),
+    );
+    c.scale(unit, unit);
+    c.lineWidth = 4;
+    c.strokeStyle = "#132220";
+    c.stroke(arrow);
+    c.fillStyle = "#fff";
+    c.fill(arrow);
+    c.restore();
+  }
+  function move(p: Point) {
+    center = { x: clamp(p.x, -half, half), z: clamp(p.z, -half, south) };
+    draw(true);
+  }
+  full.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const old = dimensions().point(e.offsetX, e.offsetY);
+      zoom = clamp(zoom * Math.exp(-e.deltaY * 0.0017), 1, 30);
+      if (zoom === 1) return reset();
+      const now = dimensions().point(e.offsetX, e.offsetY);
+      move({ x: center.x + old.x - now.x, z: center.z + old.z - now.z });
+    },
+    { signal, passive: false },
+  );
+  full.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    full.setPointerCapture(e.pointerId);
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      origin: center,
+      moved: false,
+    };
+  };
+  full.onpointermove = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (drag.moved) {
+      const { scale } = dimensions();
+      move({ x: drag.origin.x - dx / scale, z: drag.origin.z - dy / scale });
+    }
+  };
+  full.onpointerup = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (!drag.moved) {
+      const p = dimensions().point(e.offsetX, e.offsetY);
+      if (Math.abs(p.x) <= 422 && p.z >= -422 && p.z <= south - 24) {
+        waypoint = p;
+        guide.set(d.position, p);
+        draw(true);
+      }
+    }
+    drag = undefined;
+  };
+  full.onpointercancel = full.onlostpointercapture = () => {
+    drag = undefined;
+  };
+  window.addEventListener("resize", () => draw(!panel.hidden), { signal });
+  signal.addEventListener(
+    "abort",
+    () => {
+      panel.remove();
+      mini.remove();
+      range.remove();
+    },
+    { once: true },
+  );
+  let prev = -Infinity,
+    place = "",
+    bend = 0;
+  return {
+    relocate(clear: boolean) {
+      if (clear) waypoint = undefined;
+      guide.set(d.position, waypoint);
+      prev = -Infinity;
+    },
+    get open() {
+      return !panel.hidden;
+    },
+    show() {
+      panel.hidden = false;
+      reset();
+    },
+    hide() {
+      drag = undefined;
+      panel.hidden = true;
+      prev = -Infinity;
+    },
+    tick(now: number) {
+      if (now - prev >= 32) {
+        const area = region(d.position.z);
+        if (area !== place) {
+          if (place) notify("Entering " + area);
+          place = area;
+          bend = 0;
+        }
+        if (area === "Valley Pass") {
+          const i =
+            bends.findIndex((b) => distanceXZ(d.position, pass[b.mid]) < 52) +
+            1;
+          if (i && bend !== i) {
+            notify("Hairpin bend  0" + i + " / 09");
+            bend = i;
+          }
+        }
+        const message = guide.update(d.position, now);
+        if (message) {
+          notify(message);
+          waypoint = guide.goal;
+        }
+        draw(false);
+        prev = now;
+      }
+    },
+  };
+}
