@@ -1,4 +1,4 @@
-import { valleyHeight, paved } from "./valley.ts";
+import { valleyHeight, paved, concreteBend } from "./valley.ts";
 import { roads, nearest, park, bridges } from "./network.ts";
 export { roads };
 import { MathUtils } from "three";
@@ -167,7 +167,8 @@ export function materials(x: number, z: number) {
 export function surface(x: number, z: number, y: number) {
   if (z > 346) {
     const e = paved(x, z);
-    if (e && e.d <= e.width + 0.5) return "asphalt";
+    if (e && e.d <= e.width + 0.5)
+      return e.road.id === 21 && concreteBend(e.i) ? "concrete" : "asphalt";
     if (z >= 448) return e && e.d < e.width + 2 ? "gravel" : "grass";
   }
   if (bridge(x, z) && y > 1) return x > 300 ? "concrete" : "wood";

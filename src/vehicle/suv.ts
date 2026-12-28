@@ -101,41 +101,27 @@ export function suv() {
     reflection = new T.CanvasTexture(sky);
   reflection.mapping = T.EquirectangularReflectionMapping;
   reflection.colorSpace = T.SRGBColorSpace;
-  // Sample the same forest panorama with a small amount of windshield curvature.
-  const forest = new T.CanvasTexture(sky);
-  forest.colorSpace = T.SRGBColorSpace;
-  forest.wrapS = T.RepeatWrapping;
+  // Neutral sky Fresnel, with no geographically incorrect canopy sampler.
   glass.onBeforeCompile = (s) => {
-    s.uniforms.forest = { value: forest };
-    s.vertexShader =
-      "varying vec3 pane;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n pane=position;",
-      );
-    s.fragmentShader =
-      "uniform sampler2D forest; varying vec3 pane;\n" +
-      s.fragmentShader.replace(
-        "#include <opaque_fragment>",
-        `
- vec3 v=normalize(vViewPosition);
- vec3 r=inverseTransformDirection(reflect(-v,normal),viewMatrix);
- vec2 coord=vec2(atan(r.z,r.x)*.159155+.5+.13*pane.x+.068*pane.z,.47+.075*r.y+.22*(pane.y-.82)+.052*sin(pane.x*2.7+pane.z));
- vec3 canopy=texture2D(forest,coord).rgb;
- float edge=pow(1.-abs(dot(normal,v)),3.);
- outgoingLight=vec3(.004,.006,.006)+outgoingLight*(.21+edge*.52)+canopy*(.062+edge*.12);
- #include <opaque_fragment>`,
-      );
+    s.fragmentShader = s.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `
+      float edge=pow(1.-abs(dot(normal,normalize(vViewPosition))),4.);
+      vec3 reflected=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+      float skyTint=smoothstep(-.25,.55,reflected.y);
+      outgoingLight=outgoingLight*.75+vec3(.015,.023,.028)*(.6+skyTint*1.2+edge*2.);
+      #include <opaque_fragment>`,
+    );
   };
   const reflective = [paint, glass, lens, chrome];
   const budgetPaint = mat(0xd3ae76, 0.32, 0.32);
   budgetPaint.onBeforeCompile = paint.onBeforeCompile;
   let preset = -1;
-  function finish(q: number, trees: HTMLCanvasElement) {
+  function finish(q: number) {
     if (preset === q) return;
     preset = q;
     reflection.dispose();
-    forest.dispose();
+
     sky.width = [512, 1024, 2048][q];
     sky.height = sky.width / 2;
     const ctx = sky.getContext("2d")!;
@@ -146,25 +132,10 @@ export function suv() {
     );
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 1024, 512);
-    for (let i = 0; i < 18; i++) {
-      const h = 95 + 70 * Math.sin(i * 14.13);
-      ctx.drawImage(
-        trees,
-        ((i % 2) * Number(trees.width)) / 2,
-        0,
-        Number(trees.width) / 2,
-        Number(trees.height) / 2,
-        i * 61 - 40,
-        272 - h,
-        h,
-        h,
-      );
-    }
-    forest.needsUpdate = true;
     reflection.needsUpdate = true;
     for (const mat of reflective) {
       mat.envMap = reflection;
-      mat.envMapIntensity = mat === glass ? 1.65 : 1.21;
+      mat.envMapIntensity = mat === glass ? 0.55 : 1.21;
       mat.needsUpdate = true;
     }
     for (const mat of [paint, glass]) {
@@ -1053,8 +1024,7 @@ export function suv() {
       mud = 0;
     },
     disposeMaterials() {
-      for (const resource of [budgetPaint, paint, forest, beads])
-        resource.dispose();
+      for (const resource of [budgetPaint, paint, beads]) resource.dispose();
     },
     update(d: Drive, t: number) {
       car.position.lerpVectors(d.prev, d.position, t);
@@ -1095,9 +1065,9 @@ export function suv() {
       paint.clearcoatRoughness = 0.176 - 0.117 * d.wet;
       paint.bumpScale = d.wet * 0.00075;
       glass.bumpScale = d.wet * 0.0012;
-      glass.roughness = 0.135 - 0.074 * d.wet;
+      glass.roughness = 0.26 - 0.06 * d.wet;
       rubber.roughness = 0.82 - 0.49 * d.wet;
-      glass.envMapIntensity = 1.04 + 0.36 * d.wet;
+      glass.envMapIntensity = 0.48 + 0.12 * d.wet;
       reverse.emissive.setHex(d.gear === -1 ? 0xfffce8 : 0x000000);
       led.emissive.setHex(0xbcd5eb);
       rear.emissive.setHex(d.braking || d.parking ? 0xff1b04 : 0x490000);

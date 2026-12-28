@@ -10,10 +10,47 @@ import {
   type Traffic,
   type Motorist,
 } from "./traffic.ts";
-import { townY } from "../world/valley.ts";
+import { valleyHeight, townY } from "../world/valley.ts";
 import type { Drive } from "../vehicle/drive.ts";
 const { PI, sin, abs } = Math;
+const coachDisplay = (() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = "#182322";
+  c.fillRect(0, 0, 512, 128);
+  c.textAlign = "center";
+  c.fillStyle = "#dfd4a4";
+  c.font = "bold 40px sans-serif";
+  c.fillText("CEDAR  /  HIGHLANDS", 256, 55);
+  c.font = "22px sans-serif";
+  c.fillText("F E R N L I N E   0 5", 256, 101);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  return new T.MeshBasicMaterial({ map });
+})();
+const bodyFinish = new T.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.38,
+  metalness: 0.24,
+});
+bodyFinish.onBeforeCompile = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    "#include <roughnessmap_fragment>",
+    `#include <roughnessmap_fragment>
+    float tone=max(vColor.r,max(vColor.g,vColor.b));
+    roughnessFactor=tone<.025?.82:(vColor.b>vColor.r*1.3?.19:.38);`,
+  );
+};
+const tyreFinish = new T.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.72,
+  metalness: 0.12,
+});
+const templates = new Map<string, T.BufferGeometry[]>();
 function vehicle(kind: number, index: number) {
+  index %= 3;
   const root = new T.Group(),
     parts = new Parts(),
     { width: w, length: l } = specs[kind];
@@ -22,7 +59,7 @@ function vehicle(kind: number, index: number) {
     moto = kind === 2,
     van = kind === 5;
   const paint = [
-      0x247787, 0xe8b948, 0xae412c, 0xefe6ce, 0x48566d, 0x627d48, 0xd87738,
+      0x42666c, 0xb5aa79, 0x754b40, 0xd7d5cc, 0x48566d, 0x62705b, 0x936c51,
     ][(index * 3 + kind) % 7],
     black = 0x161a1d,
     glass = 0x20323d,
@@ -59,126 +96,225 @@ function vehicle(kind: number, index: number) {
     for (const s of [-1, 1])
       box(s * 0.086, 0.66, -0.662, 0.039, 0.77, 0.052, steel, 0.012, 0.24);
   } else {
-    box(0, wheel * 0.96, 0, w * 0.93, 0.338, l * 0.93, black, 0.102);
-    box(0, wheel + 0.375, 0, w, 0.73, l, paint, 0.136);
-    const front = bus || truck || van ? -l / 2 + 0.08 : -l * 0.29,
-      end = truck ? front + 2 : kind === 4 ? 0.68 : l / 2 - 0.14;
-    const length = end - front,
-      z = (front + end) / 2,
-      h = top - wheel - 0.71;
-    const cut = bus || truck ? 1.76 : 1.27;
+    // Side-profile extrusion with open wheel arches, tapered bonnet and roof.
+    const shell = new T.Shape();
+    const bottom = wheel * 0.68,
+      shoulder = wheel + 0.73;
+    shell.moveTo(-l / 2, bottom);
+    shell.lineTo(-l / 2, shoulder - 0.18);
+    shell.quadraticCurveTo(-l / 2 + 0.15, shoulder - 0.02, -l * 0.38, shoulder);
+    shell.lineTo(l * 0.38, shoulder);
+    shell.quadraticCurveTo(l / 2, shoulder - 0.02, l / 2, shoulder - 0.15);
+    shell.lineTo(l / 2, bottom);
+    const arch = wheel * 1.19,
+      alpha = Math.asin((bottom - wheel) / arch);
+    for (const z of truck ? [axle, axle * 0.54, -axle] : [axle, -axle]) {
+      shell.lineTo(z + Math.cos(alpha) * arch, bottom);
+      for (let i = 0; i <= 20; i++) {
+        const angle = alpha + ((Math.PI - 2 * alpha) * i) / 20;
+        shell.lineTo(
+          z + Math.cos(angle) * arch,
+          wheel + Math.sin(angle) * arch,
+        );
+      }
+    }
+    shell.closePath();
+    const extrude = (shape: T.Shape, width: number) => {
+      const g = new T.ExtrudeGeometry(shape, {
+        depth: width,
+        bevelEnabled: false,
+        steps: 1,
+        curveSegments: 5,
+      });
+      g.rotateY(-Math.PI / 2);
+      g.translate(width / 2, 0, 0);
+      return g;
+    };
+    parts.add(extrude(shell, w), paint, 0, 0, 0);
+    const front = bus || truck || van ? -l / 2 + 0.14 : -l * 0.29;
+    const rear = truck ? front + 1.95 : kind === 4 ? l * 0.32 : l * 0.38;
+    const rake = bus || truck ? 0.16 : van ? 0.34 : 0.53;
+    const cabin = new T.Shape();
+    cabin.moveTo(front, shoulder - 0.025);
+    cabin.lineTo(front + rake, top - 0.12);
+    cabin.quadraticCurveTo(front + rake + 0.12, top, front + rake + 0.3, top);
+    cabin.lineTo(rear - 0.28, top);
+    cabin.quadraticCurveTo(rear - 0.1, top, rear, top - 0.2);
+    cabin.lineTo(rear + 0.17, shoulder - 0.025);
+    cabin.closePath();
+    parts.add(extrude(cabin, w * 0.89), glass, 0, 0, 0);
     box(
       0,
-      top - h / 2,
-      z + cut / 2,
-      w * 0.916,
-      h,
-      Math.max(0.22, length - cut),
-      glass,
-      0.09,
+      top - 0.02,
+      (front + rake + rear) / 2,
+      w * 0.92,
+      0.12,
+      rear - front - rake,
+      paint,
+      0.05,
     );
-    box(0, top - h / 2, front + cut, w * 0.87, h, 0.04, black, 0);
-    box(0, top - 0.087, front + 0.33, w * 0.912, 0.114, 0.816, paint, 0.03);
-    box(0, top - h, front + 0.225, w * 0.926, 0.15, 0.61, black, 0.056);
-    box(0, top, z, w * 0.962, 0.123, length + 0.08, paint, 0.054);
-    if (!truck && !bus && !van) {
-      box(
-        0,
-        top - h + 0.12,
-        front - 0.034,
-        w * 0.855,
-        0.164,
-        0.09,
-        glass,
-        0.028,
-        -0.46,
-      );
-      box(
-        0,
-        wheel + 0.728,
-        -l * 0.38,
-        w * 0.92,
-        0.108,
-        l * 0.216,
-        paint,
-        0.052,
-      );
-    }
-    for (const s of [-1, 1]) {
-      box(s * w * 0.478, top - h * 0.5, front + 0.111, 0.083, h, 0.117, paint);
-      for (let i = 1; i <= (bus ? 8 : 2); i++)
+    box(0, wheel * 0.8, 0, w * 0.63, 0.22, l * 0.84, black, 0.04);
+    for (const side of [-1, 1]) {
+      const x = side * w * 0.454;
+      for (let j = 0; j <= (bus ? 7 : 2); j++) {
+        const z = front + rake + ((rear - front - rake) * j) / (bus ? 7 : 2);
         box(
-          s * w * 0.46,
-          top - h * 0.5,
-          front + (length * i) / (bus ? 8 : 2) - 0.063,
-          0.074,
-          h,
-          0.092,
+          x,
+          (top + shoulder) / 2,
+          z,
+          0.065,
+          top - shoulder,
+          0.085,
           paint,
-          0.012,
+          0.015,
+        );
+        if (j && !bus) {
+          box(
+            side * w * 0.502,
+            shoulder - 0.16,
+            z - 0.19,
+            0.025,
+            0.045,
+            0.19,
+            steel,
+            0.01,
+          );
+          box(side * w * 0.502, wheel + 0.36, z, 0.018, 0.54, 0.016, black, 0);
+        }
+      }
+      box(
+        side * w * 0.53,
+        shoulder + 0.32,
+        front + 0.22,
+        0.24,
+        0.16,
+        0.23,
+        black,
+        0.045,
+      );
+      box(
+        side * w * 0.502,
+        shoulder - 0.07,
+        0,
+        0.02,
+        0.055,
+        l * 0.86,
+        steel,
+        0.01,
+      );
+      for (const z of [-axle, axle]) {
+        const ring = new T.TorusGeometry(arch, 0.036, 4, 20, Math.PI);
+        ring.rotateY(Math.PI / 2);
+        parts.add(ring, black, side * w * 0.505, wheel, z);
+      }
+      box(
+        side * w * 0.35,
+        wheel + 0.42,
+        -l / 2 - 0.015,
+        0.48,
+        0.22,
+        0.09,
+        black,
+        0.06,
+      );
+      for (const u of [-1, 1])
+        parts.add(
+          new T.SphereGeometry(0.073, 10, 6),
+          0xb9c5bc,
+          side * w * 0.35 + u * 0.105,
+          wheel + 0.43,
+          -l / 2 - 0.065,
         );
       box(
-        s * w * 0.52,
-        top - h * 0.54,
-        front + 0.151,
+        side * w * 0.41,
+        wheel + 0.39,
+        l / 2,
         0.22,
-        0.133,
-        0.159,
-        black,
+        0.26,
+        0.08,
+        0x8f2821,
+        0.045,
       );
+    }
+    for (const end of [-1, 1]) {
+      box(0, wheel + 0.08, (end * l) / 2, w * 0.95, 0.18, 0.16, black, 0.055);
       box(
-        s * w * 0.497,
-        wheel + 0.32,
         0,
-        0.023,
-        0.091,
-        l * 0.932,
-        bus ? 0xffd875 : steel,
+        wheel + 0.22,
+        end * (l / 2 + 0.085),
+        0.45,
+        0.12,
+        0.025,
+        0xcac4ad,
+        0.008,
+      );
+    }
+    box(0, wheel + 0.35, -l / 2 - 0.025, w * 0.44, 0.27, 0.06, black, 0.04);
+    for (let j = 0; j < 4; j++)
+      box(
+        0,
+        wheel + 0.25 + j * 0.063,
+        -l / 2 - 0.065,
+        w * 0.42,
+        0.02,
+        0.025,
+        steel,
         0,
       );
-      box(s * w * 0.41, wheel + 0.48, l / 2, 0.27, 0.241, 0.056, 0xba241d);
-      box(s * w * 0.36, wheel + 0.523, -l / 2, 0.42, 0.153, 0.074, 0xfff2d8);
-      if (truck)
-        for (let j = 0; j < 13; j++)
+    if (truck) {
+      box(0, 1.78, 1.12, w * 0.95, 1.82, 5.55, 0x888b7b, 0.04);
+      for (const side of [-1, 1])
+        for (let j = 0; j < 12; j++)
           box(
-            s * w * 0.465,
-            1.743,
-            -1.49 + j * 0.42,
-            0.065,
-            1.74,
-            0.074,
-            0x8c8b79,
+            side * w * 0.48,
+            1.8,
+            -1.45 + j * 0.47,
+            0.035,
+            1.76,
+            0.045,
+            steel,
             0,
           );
+      box(0, 0.62, 1.45, w * 0.65, 0.16, 5.1, black, 0.02);
     }
-    if (truck) box(0, 1.854, 1.044, w * 0.906, 1.91, 5.78, 0xb5b29c);
     if (bus) {
-      box(0, 2.74, 0, w, 0.31, l, paint);
-      box(0, 2.753, -l / 2, 0.994, 0.186, 0.04, black);
-    }
-    box(0, wheel + 0.394, -l / 2, w * 0.49, 0.301, 0.058, black);
-    for (const s of [-1, 1]) {
-      box(0, wheel + 0.11, (s * l) / 2, w * 0.946, 0.158, 0.15, black);
-      box(0, wheel + 0.19, s * (l / 2 + 0.08), 0.48, 0.113, 0.023, 0xffd297);
+      box(0, top + 0.13, 0.6, 1.36, 0.23, 2.8, 0xb1b4ac, 0.1);
+      for (const z of [-2, 2])
+        box(0, top + 0.045, z, 1.15, 0.06, 0.73, black, 0.03);
+      box(-w * 0.456, 1.58, -l * 0.32, 0.045, 2.12, 0.83, black, 0.03);
+      for (const z of [-l * 0.32 - 0.36, -l * 0.32, -l * 0.32 + 0.36])
+        box(-w * 0.48, 1.63, z, 0.035, 2, 0.035, steel, 0);
+      box(0, top - 0.25, -l / 2 + 0.06, w * 0.73, 0.25, 0.055, black, 0.025);
+      box(0, shoulder - 0.21, 0, w * 1.003, 0.12, l * 0.93, 0x496363, 0.01);
     }
   }
   const body = parts.mesh(root);
+  body.material = bodyFinish;
+  if (bus) {
+    const display = new T.Mesh(
+      new T.PlaneGeometry(w * 0.73, 0.32),
+      coachDisplay,
+    );
+    display.rotation.y = PI;
+    display.position.set(0, top - 0.25, -l / 2 - 0.003);
+    root.add(display);
+  }
   const wheels: T.Mesh[] = [];
-  for (const end of [-1, 1]) {
+  for (const end of truck ? [-1, 0.54, 1] : [-1, 1]) {
     const group = new T.Group();
     root.add(group);
     group.position.set(0, wheel, axle * end);
     for (const s of moto ? [0] : [-1, 1]) {
       const x = s * w * 0.434;
       parts.add(
-        new T.CylinderGeometry(wheel, wheel, moto ? 0.158 : 0.285, 16),
+        new T.TorusGeometry(wheel * 0.77, wheel * 0.23, 6, 20).rotateY(PI / 2),
         black,
         x,
         0,
         0,
         0,
         0,
-        PI / 2,
+        0,
       );
       parts.add(
         new T.CylinderGeometry(
@@ -195,34 +331,42 @@ function vehicle(kind: number, index: number) {
         0,
         PI / 2,
       );
-      box(x, 0, 0, moto ? 0.18 : 0.316, wheel * 0.85, 0.077, black, 0.014);
+      for (let spoke = 0; spoke < 6; spoke++) {
+        const angle = (spoke * PI) / 3;
+        parts.add(
+          new T.BoxGeometry(moto ? 0.18 : 0.32, 0.042, wheel * 0.93),
+          black,
+          x,
+          0,
+          0,
+          angle,
+        );
+      }
+      parts.add(
+        new T.CylinderGeometry(
+          wheel * 0.19,
+          wheel * 0.19,
+          moto ? 0.19 : 0.33,
+          10,
+        ),
+        steel,
+        x,
+        0,
+        0,
+        0,
+        0,
+        PI / 2,
+      );
     }
-    wheels.push(parts.mesh(group));
+    const wheelMesh = parts.mesh(group);
+    wheelMesh.material = tyreFinish;
+    wheels.push(wheelMesh);
   }
   rider.root.position.set(
     moto ? 0 : w * 0.244,
-    moto ? 0.209 : top - 1.33,
+    moto ? -0.08 : top - 1.33,
     moto ? 0.067 : -l * (bus ? 0.412 : truck ? 0.38 : van ? 0.32 : 0.133),
   );
-  if (!moto) {
-    const wind = new T.Mesh(
-      new T.PlaneGeometry(w * 0.92, bus || truck ? top - 1.15 : top - 1.02),
-      new T.MeshStandardMaterial({
-        color: 0x1c343c,
-        transparent: true,
-        opacity: 0.52,
-        roughness: 0.13,
-        side: T.DoubleSide,
-      }),
-    );
-    wind.rotation.y = PI;
-    wind.position.set(
-      0,
-      (top + (bus || truck ? 1.15 : 1.02)) * 0.5,
-      -l * (bus || truck || van ? 0.487 : 0.29),
-    );
-    root.add(wind);
-  }
   rider.root.scale.setScalar(moto ? 0.96 : 0.78);
   root.add(rider.root);
   const stop = new T.MeshBasicMaterial({ color: 0xff1d05 }),
@@ -287,7 +431,23 @@ function vehicle(kind: number, index: number) {
     );
   }
   const silhouette = parts.mesh(root);
+  silhouette.material = bodyFinish;
   silhouette.castShadow = false;
+  // Pool instances share immutable geometry, including the jointed driver.
+  const cacheKey = kind + ":" + index,
+    cached = templates.get(cacheKey),
+    geometries: T.BufferGeometry[] = [];
+  root.traverse((obj) => {
+    if (!(obj instanceof T.Mesh)) return;
+    const i = geometries.length;
+    if (cached) {
+      obj.geometry.dispose();
+      obj.geometry = cached[i];
+    }
+    geometries.push(obj.geometry);
+  });
+  if (!cached) templates.set(cacheKey, geometries);
+  let nextWheel = 0;
   return {
     root,
     show(c: Motorist, dist: number, t: number, night: number) {
@@ -300,7 +460,7 @@ function vehicle(kind: number, index: number) {
         moto ? T.MathUtils.clamp(c.turn * c.speed * 0.132, -0.34, 0.34) : 0,
         "YXZ",
       );
-      const close = dist < 72 || moto;
+      const close = dist < 78;
       silhouette.visible = !close;
       for (const obj of detail) obj.visible = close;
       if (!close) return;
@@ -310,6 +470,8 @@ function vehicle(kind: number, index: number) {
       indicator.position.x = -Math.sign(c.turn) * w * 0.434;
       rider.root.visible = moto || dist < 42;
       body.castShadow = dist < 62;
+      if (dist > 45 && t < nextWheel) return;
+      nextWheel = t + 1 / 12;
       for (const [i, m] of wheels.entries()) {
         m.rotation.x = (-c.s / wheel) * c.dir;
         m.parent!.rotation.y = i ? 0 : c.turn * 0.6;
@@ -321,7 +483,7 @@ function vehicle(kind: number, index: number) {
 export function fleet(scene: T.Scene) {
   const stationary = parked.map(([x, z, a, k], i) => {
     const car = vehicle(k, i + 1).root;
-    car.position.set(x, townY + 0.05, z);
+    car.position.set(x, valleyHeight(x, z) + 0.05, z);
     car.rotation.y = a;
     car.children.at(-1)!.visible = false;
     for (const obj of car.children.slice(3)) obj.visible = false;

@@ -87,15 +87,35 @@ body > canvas {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5vw;
+  gap: 2.5vw;
   font-size: clamp(14px, 1.85vh, 34px);
 }
 .chart {
-  width: min(92vh, 63vw);
-  aspect-ratio: 1;
+  width: min(58vh, 56vw);
+  height: 92vh;
+  background: radial-gradient(ellipse at center, #405347, #182c27 72%);
   outline: 1px solid #ffffff47;
   box-shadow: 0 8px 40px #0008;
   cursor: crosshair;
+}
+.chart::after {
+  content: "EMBER RANGE · SURVEY BOUNDARY";
+  position: absolute;
+  bottom: 3%;
+  right: 4%;
+  font-size: 0.6em;
+  letter-spacing: 0.14em;
+  color: #c7d2bb88;
+  writing-mode: vertical-rl;
+  pointer-events: none;
+}
+.chart canvas {
+  background-image: repeating-radial-gradient(
+    ellipse at 150% 35%,
+    transparent 0 24px,
+    #b7c8a90b 25px 26px,
+    transparent 27px 42px
+  );
 }
 .chart:active {
   cursor: grabbing;
@@ -285,9 +305,6 @@ body > canvas {
   padding: 0.55em;
   border: 1px solid #81846e;
   grid-column: 1/-1;
-}
-.chart {
-  background: #182825;
 }
 #atlas .key {
   row-gap: 0.44vh;

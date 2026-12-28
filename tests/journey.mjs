@@ -35,7 +35,7 @@ for (const dir of [1, -1]) {
   d.reset();
   d.four = false;
   const path = plan(d.position, dir === 1 ? top : spawn);
-  assert(path.length > 4500);
+  assert(path.length > climb + 700);
   let seen = [],
     index = 0,
     stall = 0,
@@ -111,6 +111,6 @@ for (const dir of [1, -1]) {
     worst,
   );
   assert.equal(dist(pts.at(-1)) < 6, true);
-  assert.equal(seen.join(""), dir === 1 ? "123456789" : "987654321");
+  assert.equal(seen.join(""), dir === 1 ? "12345" : "54321");
 }
 d.world.free();

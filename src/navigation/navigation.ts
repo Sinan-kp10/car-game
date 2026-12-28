@@ -103,7 +103,7 @@ export function navigation(
   function dimensions() {
     const width = full.clientWidth,
       height = full.clientHeight,
-      scale = (Math.min(width, height) * zoom) / (south + half);
+      scale = Math.min(width / size, height / (south + half)) * zoom * 0.94;
     return {
       ...projection(center, width, height, scale),
       scale,
@@ -269,7 +269,9 @@ export function navigation(
       bar.style.width = length * scale + "px";
       bar.textContent = length + " m";
       get("#altitude").textContent =
-        "Elevation " + Math.round(d.position.y + 296) + " m  ·  10 m contours";
+        "Elevation " +
+        Math.round(d.position.y + 296) +
+        " m  ·  10–20 m contours";
       remove.disabled = !waypoint;
       get("#destination").textContent = !waypoint
         ? "No waypoint selected"
@@ -439,7 +441,7 @@ export function navigation(
             bends.findIndex((b) => distanceXZ(d.position, pass[b.mid]) < 52) +
             1;
           if (i && bend !== i) {
-            notify("Hairpin bend  0" + i + " / 09");
+            notify("Hairpin bend  0" + i + " / 0" + bends.length);
             bend = i;
           }
         }

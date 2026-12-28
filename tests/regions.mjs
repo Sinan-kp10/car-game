@@ -84,6 +84,8 @@ try {
     ["gate", frame(country, 257, -2.4)],
     ["curve", frame(pass, bends[1].start - 22, -2.52)],
     ["bend", frame(pass, bends[3].mid, -2.7)],
+    ["concrete", frame(pass, bends[2].mid, -2.7)],
+    ["tea", frame(pass, bays[0], -2.7)],
     ["viewpoint", frame(pass, bays[2], -2)],
     ["summit", frame(pass, pass.length - 117, -2)],
     ["forest", { x: 0, z: 285, angle: 0 }],

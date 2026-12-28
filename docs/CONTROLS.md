@@ -1,6 +1,6 @@
 # TrailForge controls
 
-Select Play and wait for terrain preparation. Start in automatic, high range and 4WD. You start beside the garage in Cedar Vale. Keep left and head north on Summit Avenue. Wait at red lights and give way to pedestrians. Continue through the orchards and under the Valley Pass arch. Climb bends 01 to 09 and follow the summit road into the highland forest. On the return drive use a lower gear for engine braking and brake before each curve. The steepest off-road trails are in the forest.
+Select Play and wait for terrain preparation. Start in automatic, high range and 4WD. You start beside the garage in Cedar Vale. Keep left and head north on Summit Avenue. Wait at red lights and give way to pedestrians. Continue through the orchards and under the Valley Pass arch. Climb bends 01 to 05 and follow the summit road into the highland forest. On the return drive use a lower gear for engine braking and brake before each curve. The steepest off-road trails are in the forest.
 
 | Input | Action |
 | --- | --- |
@@ -50,3 +50,5 @@ Choose Restart drive from pause and confirm Restart for a fresh run in Cedar Val
 ## Cockpit
 
 Use C and drag with the right mouse button. Look down to the left for the manual gear lever. The transfer selector responds to F and L. The cluster shows actual speed, engine speed, drive mode, range, gear and warnings. Rain activates the wipers automatically. Side mirrors are disabled on Low.
+
+Hold B for the dual-tone horn; release to stop. Map, pause, reset and focus loss stop it automatically. H remains headlights.

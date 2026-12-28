@@ -36,6 +36,7 @@ export class Parts {
   }
   mesh(parent: T.Object3D): T.Mesh {
     const m = new T.Mesh(mergeGeometries(this.list), finish);
+    for (const geometry of this.list) geometry.dispose();
     m.castShadow = true;
     parent.add(m);
     this.list = [];
@@ -143,7 +144,7 @@ export function person(id: number, seated = false, rider = false) {
       [0.078, 0, 0],
     ]);
     const thigh = kit.mesh(root);
-    thigh.position.set(0.086 * s, 0.898, 0);
+    thigh.position.set((rider ? 0.17 : 0.086) * s, 0.898, 0);
     kit.form(pants, 0, 0, 0, [
       [-0.389, 0.057, 0.061],
       [-0.2, 0.068, 0.08, 0.009],
@@ -184,7 +185,7 @@ export function person(id: number, seated = false, rider = false) {
   function pose(t: number, gait: number, gesture = false, sit = seated) {
     const stride = sin(t) * gait;
     torso.rotation.y = stride * 0.14;
-    torso.rotation.x = rider ? -0.21 : -0.027;
+    torso.rotation.x = rider ? -0.14 : -0.027;
     torso.scale.y = 1 + 0.006 * sin(t);
     head.rotation.y = sin(t * 0.36) * 0.32;
     for (const { s, shoulder, elbow, knee, thigh } of limbs) {
@@ -198,13 +199,15 @@ export function person(id: number, seated = false, rider = false) {
           ? 0.34
           : -s * stride * 0.42 - 0.14;
       elbow.rotation.x = seated
-        ? 0.48
+        ? rider
+          ? 0.8
+          : 0.48
         : sit
           ? 0.88
           : gesture && s === 1
             ? 1.38 + 0.44 * sin(t * 2)
             : 0.21;
-      shoulder.rotation.z = s * 0.086;
+      shoulder.rotation.z = s * (rider ? 0.22 : 0.086);
     }
   }
   pose(0, 0);

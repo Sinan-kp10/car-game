@@ -52,19 +52,29 @@ function traverse(x: number, wave: number) {
     );
   }
 }
-const radii = [37, 32, 42, 35, 39, 33, 40, 34, 38];
-for (let b = 0; b < 9; b++) {
+// Authored unequal traverses and elliptical turns keep the existing gates,
+// while giving each climb a different approach, radius and valley opening.
+const radii = [36, 44, 55, 39, 48];
+const depths = [92, 150, 174, 118, 126];
+export const bendNames = [
+  "Canopy Gate",
+  "Rock Cutting",
+  "Tea Terrace",
+  "Wet Rock",
+  "Valley View",
+];
+for (let b = 0; b < radii.length; b++) {
   const sign = b % 2 ? -1 : 1,
     r = radii[b],
-    x = sign * [174, 151, 212, 198, 143, 206, 165, 186, 216][b];
-  traverse(x, 14 * sin(b + 1.2));
+    x = sign * [165, 123, 194, 177, 149][b];
+  traverse(x, [12, -21, 26, -16, 19][b]);
   const start = pass.length - 1;
   for (let i = 1; i <= 64; i++) {
     const a = (i * PI) / 64;
-    push(x + sign * r * sin(a), z - r * (1 - cos(a)));
+    push(x + sign * r * sin(a), z - depths[b] * 0.5 * (1 - cos(a)));
   }
   bends.push({ start, mid: start + 32, end: start + 64, radius: r });
-  z -= 2 * r;
+  z -= depths[b];
 }
 traverse(44, 9);
 for (let i = 1; i <= 36; i++) {
@@ -114,7 +124,9 @@ for (const [i, z] of blocks.entries()) {
     pts,
   );
 }
-export const bays = [0, 3, 5, 8].map((i) => bends[i].start - 36);
+export const bays = [2, 3, 4, 0].map((i) => bends[i].start - 36);
+export const concreteBend = (i: number) =>
+  i >= bends[2].start - 52 && i <= bends[2].end + 8;
 export const sites: [number, number, string][] = [
   [0, 2080, "CEDAR VALE"],
   [-19, 2260, "GARAGE"],
@@ -129,7 +141,7 @@ bays.forEach((i, j) =>
   sites.push([
     pass[i].x,
     pass[i].z,
-    ["TEA HOUSE", "CASCADE", "VALLEY VIEW", "RIDGE STOP"][j],
+    ["TEA TERRACE", "WET ROCK", "VALLEY VIEW", "CANOPY STOP"][j],
   ]),
 );
 // Exact sample sharing at the town grid, countryside, mountain and forest gates.
@@ -225,9 +237,9 @@ export function valleyHeight(x: number, z: number) {
     base += (creek - base) * (1 - smooth(abs(z - streamLine(x)), 4, 19));
   }
   if (!e) return base;
-  const apron = e.road.id === 21 && bays.some((i) => abs(i - e.i) < 11);
-  const width = apron ? 16 : e.width + 3;
-  return e.h + (base - e.h) * smooth(e.d, width, 29);
+  const apron = e.road.id === 21 && bays.some((i) => abs(i - e.i) < 16);
+  const width = apron ? 30 : e.width + 3;
+  return e.h + (base - e.h) * smooth(e.d, width, apron ? 42 : 29);
 }
 export const nx = 448,
   nz = 1024;

@@ -5,6 +5,7 @@ import {
   streets,
   south,
   streamLine,
+  concreteBend,
 } from "../world/valley.ts";
 import { pieces } from "../world/infrastructure.ts";
 import { trails, bridges } from "../world/network.ts";
@@ -41,7 +42,7 @@ export function relief(heights: Float32Array) {
   const c = base.getContext("2d")!;
   const data = c.createImageData(n, n);
   const height = (i: number, j: number) =>
-    heights[clamp(i, 0, n) * (n + 1) + clamp(j, 0, n)];
+    heights[clamp(i, 16, n - 16) * (n + 1) + clamp(j, 16, n - 16)];
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
       const h = height(i, j),
@@ -50,16 +51,16 @@ export function relief(heights: Float32Array) {
       const stone = clamp((Math.hypot(dx, dz) - 3) * 0.22, 0, 1);
       const shade =
         clamp((dx + dz) * 4, -41, 49) +
-        Math.min(30, h * 0.44) +
-        Math.sin(i * 171 + j * 86) * 5;
+        Math.min(9, h * 0.12) +
+        Math.sin(i * 0.17) * Math.cos(j * 0.13) * 2;
       const contour =
         Math.floor(h / 10) !== Math.floor(height(i + 1, j) / 10) ||
         Math.floor(h / 10) !== Math.floor(height(i, j + 1) / 10);
       const k = 4 * (j * n + i),
-        v = shade - (contour ? 17 : 0);
-      data.data[k] = 58 + v + stone * 34;
+        v = shade - (contour ? 8 : 0);
+      data.data[k] = 58 + v + stone * 12;
       data.data[k + 1] = 78 + v + stone * 13;
-      data.data[k + 2] = 58 + v + stone * 26;
+      data.data[k + 2] = 58 + v + stone * 10;
       data.data[k + 3] = 255;
     }
   const small = document.createElement("canvas");
@@ -134,11 +135,6 @@ export function relief(heights: Float32Array) {
       for (let z = -9; z < 9; z += 2) c.fillRect(-3, z, 6, 1.6);
       c.restore();
     }
-    c.fillStyle = "#08100d92";
-    c.beginPath();
-    c.rect(-half, -half, size, size);
-    c.rect(-422, -422, 844, 890);
-    c.fill("evenodd");
     c.setLineDash([5, 5]);
     c.lineWidth = 1.6;
     c.strokeStyle = "#e2d7b889";
@@ -153,24 +149,46 @@ export function relief(heights: Float32Array) {
     const g = land.getContext("2d")!,
       image = g.createImageData(nx, nz),
       grid = valleyGrid();
+    // Cached low-pass relief: don't turn high-frequency rock displacement into
+    // repeated diagonal hatching at whole-world scale.
+    const temp = new Float32Array(grid.length),
+      shaded = new Float32Array(grid.length);
+    const sample = (a: Float32Array, x: number, z: number) =>
+      a[clamp(x, 0, nx) * (nz + 1) + clamp(z, 0, nz)];
+    for (let j = 0; j <= nz; j++) {
+      let sum = 0;
+      for (let k = -12; k <= 12; k++) sum += sample(grid, k, j);
+      for (let i = 0; i <= nx; i++) {
+        temp[i * (nz + 1) + j] = sum / 25;
+        sum += sample(grid, i + 13, j) - sample(grid, i - 12, j);
+      }
+    }
+    for (let i = 0; i <= nx; i++) {
+      let sum = 0;
+      for (let k = -12; k <= 12; k++) sum += sample(temp, i, k);
+      for (let j = 0; j <= nz; j++) {
+        shaded[i * (nz + 1) + j] = sum / 25;
+        sum += sample(temp, i, j + 13) - sample(temp, i, j - 12);
+      }
+    }
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < nz; j++) {
         const k = i * (nz + 1) + j,
-          h = grid[k],
+          h = shaded[k],
           v = 4 * (j * nx + i);
-        const grade = grid[k + nz + 1] - h,
-          contour = Math.floor(h / 10) !== Math.floor(grid[k + 1] / 10);
+        const grade = shaded[k + nz + 1] - h,
+          contour = Math.floor(h / 20) !== Math.floor(shaded[k + 1] / 20);
         const light =
-          clamp(5 * grade + 6 * (grid[k + 1] - h), -38, 45) +
-          (contour ? -18 : 0) +
+          clamp(5 * grade + 6 * (shaded[k + 1] - h), -24, 26) +
+          (contour ? -8 : 0) +
           sinNoise(i, j);
-        image.data[v] = 61 + light + Math.min(35, Math.abs(grade) * 6);
-        image.data[v + 1] = 86 + light;
-        image.data[v + 2] = 62 + light;
+        image.data[v] = 58 + light + Math.min(30, Math.abs(grade) * 6);
+        image.data[v + 1] = 78 + light;
+        image.data[v + 2] = 58 + light;
         image.data[v + 3] = 255;
       }
     function sinNoise(i: number, j: number) {
-      return Math.sin(i * 13 + j * 34) * 6;
+      return Math.sin(i * 0.17) * Math.cos(j * 0.13) * 2;
     }
     g.putImageData(image, 0, 0);
     m.drawImage(land, 0, res, res, nz * 4);
@@ -199,11 +217,28 @@ export function relief(heights: Float32Array) {
       m.strokeStyle = r.id === 21 ? "#fff1ba" : "#c9d6d5";
       m.lineWidth = r.width * 2;
       m.stroke();
+      if (r.id === 21) {
+        m.beginPath();
+        for (const [i, p] of r.points.entries())
+          if (concreteBend(i)) m.lineTo(p.x, p.z);
+        m.strokeStyle = "#e3dfd2";
+        m.stroke();
+      }
     }
     m.setLineDash([6, 6]);
     m.strokeStyle = "#ece9cc";
     m.lineWidth = 1.9;
     m.strokeRect(-422, -422, 844, south + 398);
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.globalCompositeOperation = "destination-in";
+    const fade = m.createLinearGradient(0, 0, chart.width, 0);
+    fade.addColorStop(0, "transparent");
+    fade.addColorStop(0.045, "black");
+    fade.addColorStop(0.955, "black");
+    fade.addColorStop(1, "transparent");
+    m.fillStyle = fade;
+    m.fillRect(0, 0, chart.width, chart.height);
+    m.globalCompositeOperation = "source-over";
     return chart;
   }
   return { terrain, finish };

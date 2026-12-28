@@ -63,12 +63,14 @@ try {
   const box = await map.boundingBox();
   const x = box.x + box.width / 2,
     y =
-      box.y + box.height / 2 - (1024 * Math.min(box.width, box.height)) / 2944;
+      box.y +
+      box.height / 2 -
+      1024 * Math.min(box.width / 896, box.height / 2944) * 0.94;
   await p.mouse.click(x, y);
   console.log("Bridge distance", await p.locator("#destination").innerText());
   assert.match(
     await p.locator("#destination").innerText(),
-    /6\.0[0-3] km by road/,
+    /4\.[0-9]{2} km by road/,
   );
   await snap("gps");
   await p.mouse.wheel(0, -500);

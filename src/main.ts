@@ -338,6 +338,7 @@ function controls() {
       ["2WD / 4WD", label(bind.drive)],
       ["Low range", label(bind.range)],
       ["Headlights", label(bind.lights)],
+      ["Horn (hold)", label(bind.horn)],
       ["Chase / cockpit", "C"],
       ["Look around / chase zoom", "Right drag / Scroll"],
       ["World map", "Tab"],
@@ -351,6 +352,7 @@ function controls() {
   );
 }
 function recover(full = false) {
+  audio?.setHorn(false);
   if (full) {
     d.reset(true);
     trials.reset();
@@ -590,6 +592,9 @@ window.addEventListener(
     keys.add(k);
     if (e.repeat) return;
     switch (k) {
+      case bind.horn:
+        audio?.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
+        break;
       case bind.manual:
         prefs.manual = !d.manual;
         save();
@@ -622,6 +627,8 @@ window.addEventListener(
         break;
       case "KeyC":
         game.state.mode = (game.state.mode + 1) % 2;
+        if (audio?.hornHeld)
+          audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
         Object.assign(game.state, { snap: true, orbit: 0, pitch: 0.234 });
         notify(["Chase camera", "Cockpit camera"][game.state.mode]);
         break;
@@ -634,7 +641,14 @@ window.addEventListener(
   },
   { signal },
 );
-window.addEventListener("keyup", (e) => keys.delete(e.code), { signal });
+window.addEventListener(
+  "keyup",
+  (e) => {
+    keys.delete(e.code);
+    if (e.code === bind.horn) audio?.setHorn(false);
+  },
+  { signal },
+);
 function blur() {
   endDrag();
   keys.clear();

@@ -194,7 +194,7 @@ export function view(
   function quality(q: number) {
     state.quality = q;
     d.trafficQuality = q;
-    finish(q, original[1]);
+    finish(q);
     resize();
     const range = [16, 26, 39][q];
     Object.assign(sun.shadow.camera, {

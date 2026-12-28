@@ -4,6 +4,7 @@ import {
   blocks,
   pass,
   bends,
+  bendNames,
   bays,
   townY,
   country,
@@ -349,10 +350,18 @@ export const parked = [
   [14, 2156, -PI / 2, 5],
   [-132, 2000, 0, 0],
 ];
+for (const [step, offset, kind] of [
+  [-6, 12, 2],
+  [-3, 12, 2],
+  [5, 13, 0],
+]) {
+  const p = frame(pass, bays[0] + step, offset);
+  parked.push([p.x, p.z, p.angle + Math.PI / 2, kind]);
+}
 for (const [x, z, a, k] of parked)
   box(
     x,
-    townY + 0.75,
+    valleyHeight(x, z) + 0.75,
     z,
     k === 2 ? 0.68 : 1.77,
     1.5,
@@ -385,7 +394,8 @@ function sign(i: number, s: number, label: string, w = 3.85, h = 1.62) {
   board(label, p.x, p.y + 2.98, p.z, p.angle + (s > 0 ? PI : 0), w, h);
 }
 for (const [b, k] of bends.entries()) {
-  const label = "HAIRPIN BEND|0" + (b + 1) + "  /  09";
+  const label =
+    "HAIRPIN BEND|0" + (b + 1) + "  /  05|" + bendNames[b].toUpperCase();
   sign(k.start - 13, -1, label);
   sign(k.end + 13, 1, label);
   for (let i = k.start + 5; i <= k.end; i += 10) {
@@ -405,14 +415,16 @@ for (const [b, k] of bends.entries()) {
   }
 }
 for (let j = 0; j < pass.length - 4; j += 3) {
-  const on = bays.some((i) => abs(i - j) < 11);
+  const on = bays.some((i) => abs(i - j) < 16);
   if (on || pass[j].z < 495) continue;
   for (const s of [-1, 1]) {
     const a = frame(pass, j, s * 6.87),
       b = frame(pass, j + 3, s * 6.87),
       l = Math.hypot(a.x - b.x, a.z - b.z),
       yaw = Math.atan2(a.x - b.x, a.z - b.z);
-    const wall = s * sin(yaw) > 0.62;
+    const wall =
+      s * sin(yaw) > 0.62 &&
+      (j < bends[2].end || (j > bends[3].start && j < bends[3].end));
     const h = wall ? 1.84 : 0.42;
     box(
       (a.x + b.x) / 2,
@@ -432,7 +444,66 @@ for (let j = 0; j < pass.length - 4; j += 3) {
 }
 for (const [n, i] of bays.entries()) {
   const p = frame(pass, i, 11);
-  if (n === 0 || n === 3)
+  if (n === 0) {
+    const shop = frame(pass, i, 23),
+      angle = shop.angle - PI / 2;
+    const put = (
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      l: number,
+      color: number,
+      solid = false,
+      pitch = 0,
+      kind = 0,
+    ) =>
+      box(
+        shop.x + x * cos(angle) + z * sin(angle),
+        shop.y + y,
+        shop.z - x * sin(angle) + z * cos(angle),
+        w,
+        h,
+        l,
+        color,
+        angle,
+        solid,
+        pitch,
+        kind,
+      );
+    put(0, 0.04, 0, 9, 0.08, 7, 0xa6a295);
+    put(0, 1.45, -2.5, 7, 2.9, 0.2, 0x888573, true);
+    for (const x of [-3.4, 3.4]) {
+      put(x, 1.45, 0, 0.15, 2.9, 5, 0x655843, true);
+      put(x, 1.5, 2.6, 0.13, 3, 0.13, 0x4c4c40, true);
+    }
+    put(0, 3.07, 0, 8, 0.13, 6.4, 0x536765, false, 0.12);
+    put(0, 1.08, 1.4, 5, 0.16, 0.85, 0x836043, true);
+    put(0, 0.55, 1.4, 4.8, 1, 0.15, 0x7e7760);
+    for (const x of [-2, -1.3, -0.6, 0.1, 0.8])
+      put(x, 1.23, 1.4, 0.1, 0.16, 0.1, 0xa8c4be, false, 0, 1);
+    put(1.7, 1.38, 1.4, 0.38, 0.43, 0.38, 0x929b98, false, 0, 1);
+    put(1.7, 1.62, 1.4, 0.3, 0.06, 0.3, 0x3a4240);
+    put(1.95, 1.4, 1.4, 0.18, 0.08, 0.1, 0x929b98);
+    for (const x of [-2.7, 2.7]) {
+      put(x, 0.49, 4.2, 1.6, 0.14, 0.55, 0x70543a, true);
+      for (const u of [-0.6, 0.6])
+        put(x + u, 0.23, 4.2, 0.12, 0.46, 0.4, 0x3d4039);
+    }
+    for (const x of [-1, 1]) put(x, 0.35, 3.6, 0.4, 0.7, 0.4, 0x69513a, true);
+    put(0, 2.7, 1.6, 1.1, 0.07, 0.24, 0xf1d59b, false, 0, 2);
+    board(
+      "FERN & KETTLE  |  TEA TERRACE",
+      shop.x + 2.6 * sin(angle),
+      shop.y + 2.53,
+      shop.z + 2.6 * cos(angle),
+      angle,
+      6.4,
+      0.58,
+      "#31514a",
+    );
+  } else if (n === 3)
     building(
       p.x,
       p.y,
@@ -447,13 +518,33 @@ for (const [n, i] of bays.entries()) {
   sign(
     i - 17,
     -1,
-    ["TEA   HOUSE", "CASCADE", "VALLEY   VIEW", "RIDGE   STOP"][n],
+    ["TEA TERRACE", "WET ROCK", "VALLEY   VIEW", "CANOPY STOP"][n],
   );
+  if (n === 2)
+    for (let j = i - 15; j < i + 15; j += 3) {
+      const a = frame(pass, j, 29.3),
+        b = frame(pass, j + 3, 29.3);
+      const length = Math.hypot(a.x - b.x, a.z - b.z),
+        yaw = Math.atan2(a.x - b.x, a.z - b.z);
+      box(
+        (a.x + b.x) / 2,
+        (a.y + b.y) / 2 + 0.82,
+        (a.z + b.z) / 2,
+        0.18,
+        0.35,
+        length + 0.1,
+        0xa2aaa6,
+        yaw,
+        true,
+        -Math.atan2(a.y - b.y, length),
+      );
+      box(a.x, a.y + 0.48, a.z, 0.16, 0.96, 0.16, iron, yaw, true);
+    }
 }
 for (const s of [-1, 1])
   box(s * 7, townY + 11, 1300, 0.72, 6, 0.72, 0x77614e, 0, true);
 box(0, townY + 14, 1300, 15, 1.5, 0.71, iron);
-board("VALLEY   PASS     /     9  BENDS", 0, townY + 14, 1300.37, 0, 14, 1.39);
+board("VALLEY   PASS     /     5  BENDS", 0, townY + 14, 1300.37, 0, 14, 1.39);
 board("CEDAR  VALE     ↓     1 km", 0, townY + 14, 1299.63, PI, 14, 1.39);
 sign(pass.length - 101, -1, "SUMMIT   310 m");
 sign(pass.length - 38, -1, "HIGHLAND   FOREST");
@@ -475,5 +566,7 @@ export function clearSite(x: number, z: number) {
   )
     return false;
   const e = paved(x, z);
+  // Keep the lookout open; the original dense billboard forest hid the valley.
+  if (Math.hypot(x - pass[bays[2]].x, z - pass[bays[2]].z) < 58) return false;
   return !e || (e.d > e.width + 4 && !bays.some((i) => Math.abs(i - e.i) < 14));
 }

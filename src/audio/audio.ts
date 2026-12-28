@@ -1,4 +1,3 @@
-import { pass, bays } from "../world/valley.ts";
 import type { Drive } from "../vehicle/drive";
 export class AudioBus {
   ctx = new AudioContext();
@@ -42,7 +41,26 @@ export class AudioBus {
   rain = this.channel(3200);
   vehicles = this.channel(180, "triangle");
   trafficBed = this.channel(520);
-  falls = this.channel(1800);
+  // Persistent dual-diaphragm horn voices: no restart or allocation on repeats.
+  hornLow = this.channel(1900, "sawtooth");
+  hornHigh = this.channel(2300, "sawtooth");
+  hornHeld = false;
+  setHorn(held: boolean, volume = 1, inside = false) {
+    this.hornHeld = held;
+    const t = this.ctx.currentTime;
+    for (const [voice, hz, level] of [
+      [this.hornLow, 370, 0.075],
+      [this.hornHigh, 440, 0.055],
+    ] as const) {
+      voice.f.value = hz;
+      voice.g.cancelAndHoldAtTime(t);
+      voice.g.setTargetAtTime(
+        held ? level * volume * (inside ? 0.56 : 1) : 0,
+        t,
+        held ? 0.012 : 0.025,
+      );
+    }
+  }
   horn = 0;
   bird = 0;
   gear = 1;
@@ -50,7 +68,7 @@ export class AudioBus {
   constructor() {
     this.master.connect(this.ctx.destination);
   }
-  tone(f = 480, v = 0.04, length = 0.09, end = f * 0.55) {
+  tone(f = 480, v = 0.04, length = 0.09, end = f * 0.55, pan = 0) {
     const c = this.ctx,
       o = c.createOscillator(),
       g = c.createGain(),
@@ -59,11 +77,19 @@ export class AudioBus {
     o.frequency.exponentialRampToValueAtTime(end, t + length);
     g.gain.value = v;
     g.gain.exponentialRampToValueAtTime(0.0001, t + length);
-    o.connect(g).connect(this.master);
+    const spatial = c.createStereoPanner();
+    spatial.pan.value = pan;
+    o.connect(g).connect(spatial).connect(this.master);
+    o.onended = () => {
+      o.disconnect();
+      g.disconnect();
+      spatial.disconnect();
+    };
     o.start();
     o.stop(t + length);
   }
   stop() {
+    this.setHorn(false);
     for (const a of [
       this.motor,
       this.bass,
@@ -72,7 +98,6 @@ export class AudioBus {
       this.rain,
       this.vehicles,
       this.trafficBed,
-      this.falls,
     ])
       a.g.setTargetAtTime(0, this.ctx.currentTime, 0.03);
   }
@@ -98,8 +123,33 @@ export class AudioBus {
       }
       if (c.braking && level > 0.16 && c.speed > 2 && t > this.horn) {
         this.horn = t + 17;
-        this.tone(402, 0.036 * a, 0.19, 396);
-        this.tone(332, 0.026 * a, 0.18, 330);
+        const q = d.rotation,
+          dx = c.p.x - d.position.x,
+          dz = c.p.z - d.position.z;
+        const pan = Math.max(
+          -1,
+          Math.min(
+            1,
+            (dx * (1 - 2 * (q.y * q.y + q.z * q.z)) +
+              dz * 2 * (q.x * q.z - q.w * q.y)) /
+              Math.max(1, Math.hypot(dx, dz)),
+          ),
+        );
+        const pitch = c.kind === 1 || c.kind === 3 ? 0.77 : 1;
+        this.tone(
+          402 * pitch,
+          0.036 * a * Math.min(1, level),
+          0.19,
+          396 * pitch,
+          pan,
+        );
+        this.tone(
+          332 * pitch,
+          0.026 * a * Math.min(1, level),
+          0.18,
+          330 * pitch,
+          pan,
+        );
       }
     }
     set(this.vehicles.f, hz);
@@ -109,10 +159,6 @@ export class AudioBus {
       a *
         (Math.min(1, Math.max(0, (d.position.z - 1600) / 240)) * 0.097 +
           loud * 0.12),
-    );
-    set(
-      this.falls.g,
-      (a * 0.46) / (1 + d.position.distanceToSquared(pass[bays[1]]) / 620),
     );
     set(this.motor.f, d.rpm / 15);
     set(this.bass.f, d.rpm / 30);

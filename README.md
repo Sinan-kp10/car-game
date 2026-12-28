@@ -2,7 +2,7 @@
 
 Explore the fictional Ember Range in a single-player expedition 4×4. The 896 m × 2,944 m world has 12 paved routes and 21 highland routes, four fords, three bridges, a test yard and seven timed challenges. All gameplay runs locally in a WebGL 2 browser.
 
-Start beside the Cedar Vale garage. Drive on the left. Open Tab and choose North Gate for the full town-to-forest route. The high road climbs nine numbered bends. Morning, afternoon, evening and night are independent of the weather setting.
+Start beside the Cedar Vale garage. Drive on the left. Open Tab and choose North Gate for the full town-to-forest route. The high road climbs five distinctive numbered bends over a 2.59 km climb. Morning, afternoon, evening and night are independent of the weather setting.
 
 ## Play on Windows
 
@@ -47,11 +47,15 @@ For Vercel, import the project as Vite, use npm run build and select dist as the
 - src/traffic/traffic.ts handles lane progress, speed planning, the intersection clock, vehicle queues and nearby kinematic bodies. src/traffic/fleet.ts draws pooled vehicle models and signals. src/traffic/people.ts poses pedestrian joints in shared instance buffers. Signal lights and pedestrians use the same clock.
 - The initial terrain grids and static scenery are generated at startup. Rendering and active physics use distance limits. There is no remote tile service or per-region load screen.
 
+## Current improvements
+
+The existing 1.0.0 project now includes progressive steering, axle anti-roll, neutral smoked glass, shaped pooled traffic models, five mountain bends, a concrete tea terrace, an open viewpoint, a contour map and a hold-to-sound B-key horn. The unsupported waterfall was removed. See [IMPROVEMENTS.md](docs/IMPROVEMENTS.md) for verification and limitations.
+
 ## Test
 
 Run npm run test:valley for the intersection tests and both GPS drives in 2WD with traffic. The route follower uses accelerator, brake and steering inputs at the simulation timestep. Run node tests/regions.mjs --profile for the regional browser samples. That script places the SUV at each test site to isolate local rendering cost. The placement hook exists only on the test server.
 
-Run npm test with Node 24 for driving assertions and automated route traversals with terrain and obstacle collision. With npm run preview running at port 4173 and desktop Google Chrome installed, run node tests/check.mjs to exercise menus, driving and display modes and record JPEG screenshots. Run node tests/hud-check.mjs for vehicle indicators, notifications and layout checks from 720p to 4K. Run node tests/navigation-check.mjs for right-button capture, map interaction, camera shots, focus handling and layout. Run node tests/benchmark.mjs for a 30-second High preset sample. Add --inside for the cockpit run. Use F3 during play for live renderer counters.
+Run npm run test:polish for horn lifecycle and regional screenshots. Run npm test with Node 24 for driving assertions and automated route traversals with terrain and obstacle collision. With npm run preview running at port 4173 and desktop Google Chrome installed, run node tests/check.mjs to exercise menus, driving and display modes and record JPEG screenshots. Run node tests/hud-check.mjs for vehicle indicators, notifications and layout checks from 720p to 4K. Run node tests/navigation-check.mjs for right-button capture, map interaction, camera shots, focus handling and layout. Run node tests/benchmark.mjs for a 30-second High preset sample. Add --inside for the cockpit run. Use F3 during play for live renderer counters.
 
 Run node --experimental-strip-types tests/trail-test.mjs to drive the additional trails and node --experimental-strip-types tests/gps-test.mjs to verify routing and checkpoint order. Run node --experimental-strip-types tests/field-check.mjs --stress for browser inspections and repeated streaming passes with a temporary development server.
 

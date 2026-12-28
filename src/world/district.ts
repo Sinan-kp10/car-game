@@ -7,6 +7,7 @@ import {
   streets,
   pass,
   bends,
+  concreteBend,
   bays,
   townY,
   axes,
@@ -91,6 +92,7 @@ export function district(
         lift: number,
         hex: number,
         edge = false,
+        joint = false,
       ) {
         const color = new T.Color(hex);
         const corners = [
@@ -99,6 +101,12 @@ export function district(
           frame(pts, i, u + (edge ? Math.sign(u) * b : 0)),
           frame(pts, i, v + (edge ? Math.sign(v) * b : 0)),
         ];
+        if (joint)
+          for (const j of [0, 1]) {
+            corners[j].x += (corners[j + 2].x - corners[j].x) * 0.985;
+            corners[j].z += (corners[j + 2].z - corners[j].z) * 0.985;
+            corners[j].y += (corners[j + 2].y - corners[j].y) * 0.985;
+          }
         for (const n of [0, 1, 2, 2, 1, 3]) {
           const m = corners[n];
           pos.push(m.x, m.y + lift, m.z);
@@ -106,7 +114,17 @@ export function district(
         }
       }
       const h = road.id > 27 ? 0.041 : 0.036;
-      ribbon(-0.001, 0.001, h, 0x505358, true);
+      const concrete = road.id === 21 && concreteBend(i);
+      ribbon(-0.001, 0.001, h, concrete ? 0xb6b4a7 : 0x505358, true);
+      if (
+        road.id === 21 &&
+        (Math.abs(i - bays[0]) < 16 || Math.abs(i - bays[2]) < 16)
+      ) {
+        ribbon(road.width, 29, h, concrete ? 0xb0ad9f : 0x938c7a);
+        ribbon(12, 12.09, h + 0.007, 0xd7d0bb);
+      }
+      if (concrete && i % 4 === 0)
+        ribbon(-0.001, 0.001, h + 0.002, 0x85867d, true, true);
       const junction =
         road.id >= 23 &&
         axes.some((x) => abs(p.x - x) < 9) &&
@@ -330,7 +348,7 @@ export function district(
         0xffffff,
       );
   }
-  for (let i = 0; i < 11300; i++) {
+  for (let i = 0; i < 7800; i++) {
     const x = seed() * 886 - 443,
       z = 452 + seed() * 1360;
     if (!clearSite(x, z)) continue;
@@ -431,21 +449,21 @@ export function district(
       z = 1370 + seed() * 455;
     if (clearSite(x, z)) palm(x, z);
   }
-  // The cascade cuts into the uphill side of the second lay-by.
-  const cascade = frame(pass, bays[1], 15.8);
+  // Wet-rock cutting replaces the unsupported waterfall.
+  const cutting = frame(pass, bays[1], 15.8);
   for (let j = -8; j <= 8; j++) {
     const p = frame(pass, bays[1] + j, 20 + seed() * 2);
     const h = 9 + 8 * Math.cos(j * 0.18) + 4 * seed();
-    put(6, p.x, cascade.y + h * 0.36, p.z, 8, h * 1.39, 7, seed(), 0xe5ddd6);
+    put(6, p.x, cutting.y + h * 0.36, p.z, 8, h * 1.39, 7, seed(), 0x667369);
     const shrub = frame(pass, bays[1] + j, 15.3);
-    if (Math.abs(j) > 1) tree(shrub.x, cascade.y, shrub.z, 6 + seed() * 11);
+    if (Math.abs(j) > 1) tree(shrub.x, cutting.y, shrub.z, 6 + seed() * 11);
   }
   for (let j = 0; j < 21; j++) {
     const p = frame(pass, bays[1] + (j % 5) - 2, 12.8 + seed() * 3);
     put(
       6,
       p.x + seed(),
-      cascade.y + 0.08,
+      cutting.y + 0.08,
       p.z,
       1 + seed() * 2,
       1 + seed() * 1.45,
@@ -507,53 +525,16 @@ export function district(
     skyline.setColorAt(i, new T.Color(b.color));
   });
   scene.add(skyline);
-  const flow = { value: 0 };
-  const falling = new T.MeshBasicMaterial({
-    color: 0xc5e2ea,
-    transparent: true,
-    opacity: 0.8,
-    side: T.DoubleSide,
-    depthWrite: false,
-  });
-  falling.onBeforeCompile = (s) => {
-    s.uniforms.flow = flow;
-    s.vertexShader =
-      "varying vec2 waterfall;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n waterfall=uv;",
-      );
-    s.fragmentShader =
-      "uniform float flow;varying vec2 waterfall;\n" +
-      s.fragmentShader.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
- float x=waterfall.x+.009*sin(18.*waterfall.y+flow*4.);
- float foam=.5+.24*sin(x*149.+sin(23.*waterfall.y+flow*9.))+.15*cos(x*75.-2.)+.1*sin(397.*x+flow*2.);
- diffuseColor.a*=smoothstep(.03,.25,min(x,1.-x))*foam+(1.-smoothstep(.02,.18,waterfall.y))*.35;
- diffuseColor.rgb+=.45*foam;`,
-      );
-  };
-  const water = new T.Mesh(new T.PlaneGeometry(5.3, 14, 12, 28), falling);
-  water.position.set(cascade.x, cascade.y + 6.86, cascade.z);
-  water.rotation.y = cascade.angle - PI / 2;
-  scene.add(water);
-  const fall = water.geometry.attributes.position;
-  for (let i = 0; i < fall.count; i++)
-    fall.setZ(i, 1.6 * (1 - fall.getY(i) / 7) ** 2 - 0.85);
-  water.geometry.computeBoundingSphere();
   const last = new T.Vector3(0, 0, -999),
     ranges = [0.61, 0.82, 1];
   let quality = -1;
-  return (p: T.Vector3, q: number, t: number, wet: number, night: number) => {
+  return (p: T.Vector3, q: number, _t: number, wet: number, night: number) => {
     const vista = p.z > 550 && p.z < 1340 && q === 2;
     skyline.visible = vista;
     dim.value = night;
     lit.color.setScalar(1 + night * 3);
     asphalt.roughness = 0.9 - wet * 0.57;
     asphalt.color.setScalar(1 - wet * 0.36);
-    water.visible = p.distanceToSquared(water.position) < 45000;
-    flow.value = t;
     if (q === quality && last.distanceToSquared(p) < 9) return;
     last.copy(p);
     quality = q;

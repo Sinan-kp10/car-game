@@ -10,3 +10,6 @@ generated-screenshots/
 *.zip
 .env
 .env.local
+.archive-check/
+.env.*
+!.env.example

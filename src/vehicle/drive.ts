@@ -24,12 +24,12 @@ const mass = 2080,
   spring = 40000,
   damping = 4700;
 const grip = {
-  asphalt: 1.14,
+  asphalt: 0.92,
   deep: 0.46,
   clay: 0.61,
   gravel: 0.812,
   sand: 0.68,
-  concrete: 1.08,
+  concrete: 0.94,
   grass: 0.7,
   mud: 0.55,
   dirt: 0.95,
@@ -66,6 +66,7 @@ export class Drive {
     spin: 0,
     slip: 0,
     contact: false,
+    load: 0,
     kind: "dirt" as keyof typeof grip,
     point: new V(),
   }));
@@ -122,8 +123,8 @@ export class Drive {
         .setAngularDamping(0.52)
         .setAdditionalMassProperties(
           mass,
-          new V(),
-          new V(3200, 3400, 970),
+          new V(0, -0.18, 0),
+          new V(3500, 3800, 1450),
           new Q(),
         ),
     );
@@ -224,11 +225,15 @@ export class Drive {
       : (S && this.gear >= 0) || (W && this.gear < 0);
     const gas = this.manual ? W : this.gear < 0 ? S : W;
     this.throttle += ((gas && !this.braking ? 1 : 0) - this.throttle) * dt * 9;
+    // Bicycle-model steering envelope: tight parking turns, bounded lateral
+    // acceleration at speed. Smooth the actual angle used by wheels and hands.
+    const maxSteer = Math.min(
+      0.59,
+      Math.atan((2.88 * 6.2) / Math.max(1, v * v)),
+    );
+    const target = (+k.has("KeyA") - +k.has("KeyD")) * maxSteer;
     this.steer +=
-      (((+k.has("KeyA") - +k.has("KeyD")) * 0.59) / (1 + 0.006 * v * v) -
-        this.steer) *
-      dt *
-      6;
+      (target - this.steer) * (1 - Math.exp(-dt * (v > 15 ? 4.5 : 7)));
     const ratio = ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
@@ -263,6 +268,7 @@ export class Drive {
         b,
       );
       t.contact = !!hit;
+      t.load = 0;
       if (!hit) {
         t.travel = 0.58;
         t.spin -= (dt * speed) / radius;
@@ -273,7 +279,10 @@ export class Drive {
       t.travel = clamp(length, 0.18, 0.58);
       const pt = t.point.copy(origin).addScaledVector(up, -hit.timeOfImpact);
       const normal = new V().copy(hit.normal);
-      if (normal.dot(up) < 0.25) continue;
+      if (normal.dot(up) < 0.25) {
+        t.contact = false;
+        continue;
+      }
       const f = front
         .clone()
         .applyAxisAngle(up, t.z < 0 ? this.steer : 0)
@@ -281,11 +290,13 @@ export class Drive {
         .normalize();
       const side = f.clone().cross(normal);
       const local = new V().copy(b.velocityAtPoint(pt));
-      const load = clamp(
-        (0.525 - length) * spring - damping * local.dot(normal),
+      const vertical = local.dot(normal);
+      const load = (t.load = clamp(
+        (0.525 - length) * spring -
+          (vertical < 0 ? damping : damping * 1.18) * vertical,
         0,
         22500,
-      );
+      ));
       const type = (t.kind = surface(pt.x, pt.z, pt.y));
       const limit =
         load *
@@ -313,6 +324,29 @@ export class Drive {
         .addScaledVector(f, fx * scale)
         .addScaledVector(side, fy * scale);
       b.applyImpulseAtPoint(impulse.multiplyScalar(dt), pt, true);
+    }
+    // Axle torsion bars transfer load without an upright constraint. Only a
+    // supported axle acts; low range softens coupling for rock articulation.
+    for (const axle of [0, 2]) {
+      const left = this.wheels[axle],
+        right = this.wheels[axle + 1];
+      if (!left.contact || !right.contact) continue;
+      const rate = (axle ? 7200 : 9000) * (this.low ? 0.38 : 1);
+      const force = clamp(
+        (right.travel - left.travel) * rate,
+        -Math.min(left.load, right.load) * 0.4,
+        Math.min(left.load, right.load) * 0.4,
+      );
+      b.applyImpulseAtPoint(
+        up.clone().multiplyScalar(force * dt),
+        left.point,
+        true,
+      );
+      b.applyImpulseAtPoint(
+        up.clone().multiplyScalar(-force * dt),
+        right.point,
+        true,
+      );
     }
     w.step();
     p.copy(b.translation());
