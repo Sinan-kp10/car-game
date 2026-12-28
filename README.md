@@ -45,7 +45,7 @@ For Vercel, import the project as Vite, use npm run build and select dist as the
 - src/world/valley.ts supplies the shared road survey for terrain grading, rendering, routing and lane following. The town grid has ten streets. Orchard Road and Valley Pass provide the only northbound connection to the forest. Adjacent hairpins cannot join just because they are close on the map.
 - src/world/infrastructure.ts defines modular scenery and solid obstacles. src/world/district.ts renders the terrain tiles, asphalt, instanced buildings, plants, signs and water. Assets are created locally. Geometry and physics remain continuous through the forest boundary.
 - src/traffic/traffic.ts handles lane progress, speed planning, the intersection clock, vehicle queues and nearby kinematic bodies. src/traffic/fleet.ts draws pooled vehicle models and signals. src/traffic/people.ts poses pedestrian joints in shared instance buffers. Signal lights and pedestrians use the same clock.
-- The initial terrain grids and static scenery are generated at startup. Rendering and active physics use distance limits. There is no remote tile service or per-region load screen.
+- Road surveys and collision descriptions are prepared at startup. Nearby terrain and vegetation buffers are prepared behind the loading screen; distant render chunks stream during travel. Rendering and active physics use distance limits. There is no remote tile service or per-region load screen.
 
 ## Current improvements
 

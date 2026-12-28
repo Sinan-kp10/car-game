@@ -7,7 +7,11 @@ import { frame } from "../src/world/infrastructure.ts";
 mkdirSync("artifacts", { recursive: true });
 const server = await createServer({
   configFile: false,
-  server: { host: "127.0.0.1", port: 5373 },
+  server: {
+    host: "127.0.0.1",
+    port: 5373,
+    watch: { ignored: ["**/*.zip", "**/.archive-check/**", "**/artifacts/**"] },
+  },
   plugins: [
     {
       name: "polish-observer",

@@ -128,7 +128,7 @@ export class Motorist {
       (lane.cross ? 2.25 : 2.55) +
       (!lane.cross
         ? 3.15 *
-          MathUtils.smoothstep(66 - (dir === 1 ? lane.length - s : s), 0, 48)
+          MathUtils.smoothstep(100 - (dir === 1 ? lane.length - s : s), 0, 60)
         : 0) +
       (size.length > 7 ? Math.min(0.25, abs(this.turn)) : 0);
     this.p.x -= cos(this.yaw) * shift;

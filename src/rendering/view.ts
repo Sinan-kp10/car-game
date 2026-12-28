@@ -1,3 +1,4 @@
+import { WorldStream } from "./streaming";
 import { Traffic } from "../traffic/traffic";
 import { fleet } from "../traffic/fleet";
 import { people } from "../traffic/people";
@@ -27,8 +28,9 @@ export function view(
   const traffic = (d.traffic = new Traffic()),
     vehicles = fleet(scene),
     walkers = people(scene);
+  const stream = new WorldStream();
   const atlas = relief(d.heights);
-  const land = landscape(scene, d, earth, plants, atlas.terrain);
+  const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
   const base = atlas.finish();
   const sun = new T.DirectionalLight(0xffe2b2, 2.5),
     skyLight = new T.HemisphereLight(0xeaf6ff, 0xb29c77, 1.53);
@@ -182,9 +184,18 @@ export function view(
   let heading = 0,
     time = 0,
     index = 0;
+  let resolution = 1,
+    budgetTime = 0,
+    budgetFrames = 0,
+    shadowTime = 0;
   function resize() {
     renderer.setPixelRatio(
-      Math.min(devicePixelRatio, [0.68, 1, 1.45][state.quality]),
+      Math.min(
+        devicePixelRatio,
+        state.quality === 0
+          ? Math.min(0.68, 1152 / innerWidth, 720 / innerHeight) * resolution
+          : [0.68, 1, 1.45][state.quality],
+      ),
     );
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
@@ -193,6 +204,8 @@ export function view(
   const original = [earth.image, plants.image];
   function quality(q: number) {
     state.quality = q;
+    resolution = 1;
+    budgetTime = budgetFrames = 0;
     d.trafficQuality = q;
     finish(q);
     resize();
@@ -207,6 +220,8 @@ export function view(
     });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.mapSize.setScalar([512, 1024, 2048][q]);
+    renderer.shadowMap.enabled = q > 0;
+    renderer.shadowMap.autoUpdate = false;
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
     for (const [i, texture] of [earth, plants].entries()) {
@@ -243,6 +258,10 @@ export function view(
     sunTone = new T.Color();
   function render(dt: number, alpha: number) {
     time += dt;
+    if (time >= shadowTime || state.snap) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowTime = time + 1 / (state.quality === 1 ? 20 : 40);
+    }
     update(d, alpha);
     const p = car.position,
       q = state.quality,
@@ -363,6 +382,7 @@ export function view(
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
+    stream.step(p, [500, 720, 1100][q]);
     land(p, q, d.wet, time, night);
     vehicles(d, traffic, q, night);
     walkers(d, traffic, q);
@@ -460,6 +480,29 @@ export function view(
   }
   return {
     render,
+    async prepare(progress: (done: number, total: number) => void) {
+      await vehicles.prepare(progress);
+      await stream.warm(d.position, [500, 720, 1100][state.quality], progress);
+      render(0, 1);
+      await renderer.compileAsync(scene, camera);
+    },
+    frameBudget(seconds: number) {
+      if (state.quality !== 0 || seconds > 0.2) return;
+      budgetTime += seconds;
+      budgetFrames++;
+      if (budgetTime < 3) return;
+      const average = budgetTime / budgetFrames;
+      const next = T.MathUtils.clamp(
+        resolution + (average > 0.035 ? -0.1 : average < 0.023 ? 0.025 : 0),
+        0.75,
+        1,
+      );
+      if (Math.abs(next - resolution) > 0.001) {
+        resolution = next;
+        resize();
+      }
+      budgetTime = budgetFrames = 0;
+    },
     state,
     quality,
     base,

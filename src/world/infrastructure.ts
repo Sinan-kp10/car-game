@@ -105,6 +105,30 @@ function building(
   shop: boolean,
   name?: string,
 ) {
+  let low = Infinity,
+    high = -Infinity;
+  for (let u = -w / 2; u <= w / 2 + 0.01; u += w / 4)
+    for (let v = -5; v <= 6; v += 1) {
+      const h = valleyHeight(
+        x + u * cos(angle) + v * sin(angle),
+        z - u * sin(angle) + v * cos(angle),
+      );
+      low = Math.min(low, h);
+      high = Math.max(high, h);
+    }
+  y = Math.max(y, high + 0.04);
+  if (y - low > 0.08)
+    box(
+      x,
+      (y + low) / 2 - 0.12,
+      z,
+      w,
+      y - low + 0.24,
+      12,
+      concrete,
+      angle,
+      true,
+    );
   const n = sequence++,
     wall = [0xefdba7, 0xcf8862, 0xbac9bd, 0xd9d2c2, 0x8ba9a6, 0xe5be80][n % 6],
     roof = n % 2 ? 0x975141 : 0x3f5555;
@@ -570,3 +594,17 @@ export function clearSite(x: number, z: number) {
   if (Math.hypot(x - pass[bays[2]].x, z - pass[bays[2]].z) < 58) return false;
   return !e || (e.d > e.width + 4 && !bays.some((i) => Math.abs(i - e.i) < 14));
 }
+// Forest threshold: clear driving width and simple static gate posts.
+for (const side of [-1, 1])
+  box(side * 7, 16.3, 390, 0.55, 4.6, 0.55, 0x66533d, 0, true);
+box(0, 18.6, 390, 14.6, 0.6, 0.5, 0x66533d);
+board(
+  "HIGHLAND FOREST  /  GRAVEL TRAIL",
+  0,
+  18.6,
+  390.3,
+  0,
+  13,
+  0.55,
+  "#31514a",
+);

@@ -8,11 +8,16 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") console.error(m.text());
   });
-  await page.goto("http://localhost:4173", { waitUntil: "networkidle" });
+  await page.goto(process.env.BENCH_URL ?? "http://localhost:4173", {
+    waitUntil: "networkidle",
+  });
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await click("Settings");
-  await page.locator("select").first().selectOption("2");
+  await page
+    .locator("select")
+    .first()
+    .selectOption(process.argv.includes("--low") ? "0" : "2");
   await click("Apply");
   await click("Play");
   await page.waitForSelector("#hud");

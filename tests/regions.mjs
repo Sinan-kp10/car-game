@@ -13,7 +13,11 @@ import { frame } from "../src/world/infrastructure.ts";
 const server = await createServer({
   configFile: false,
   cacheDir: "node_modules/.vite-field",
-  server: { host: "127.0.0.1", port: 5273 },
+  server: {
+    host: "127.0.0.1",
+    port: 5273,
+    watch: { ignored: ["**/*.zip", "**/.archive-check/**", "**/artifacts/**"] },
+  },
   plugins: [
     {
       name: "field-observer",

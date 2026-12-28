@@ -1,3 +1,4 @@
+import { silhouette as makeSilhouette, lodMaterial, lodQuality } from "./lod";
 import { parked } from "../world/infrastructure.ts";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -48,9 +49,45 @@ const tyreFinish = new T.MeshStandardMaterial({
   roughness: 0.72,
   metalness: 0.12,
 });
-const templates = new Map<string, T.BufferGeometry[]>();
+type Model = {
+  root: T.Group;
+  body: T.Mesh;
+  wheels: T.Mesh[];
+  rider: T.Group;
+  brake: T.Mesh;
+  lamps: T.Mesh;
+  indicator: T.Mesh;
+  silhouette: T.Mesh;
+  detail: T.Object3D[];
+};
+const templates = new Map<string, Model>();
+const stop = new T.MeshBasicMaterial({ color: 0xff1d05 }),
+  lights = new T.MeshBasicMaterial({ color: 0xfff7cf }),
+  flash = new T.MeshBasicMaterial({ color: 0xff9912 });
+function copyModel(model: Model): Model {
+  const root = model.root.clone(true),
+    originals: T.Object3D[] = [],
+    copies: T.Object3D[] = [];
+  model.root.traverse((o) => originals.push(o));
+  root.traverse((o) => copies.push(o));
+  const find = <T extends T.Object3D>(o: T) =>
+    copies[originals.indexOf(o)] as T;
+  return {
+    root,
+    body: find(model.body),
+    wheels: model.wheels.map(find),
+    rider: find(model.rider),
+    brake: find(model.brake),
+    lamps: find(model.lamps),
+    indicator: find(model.indicator),
+    silhouette: find(model.silhouette),
+    detail: model.detail.map(find),
+  };
+}
 function vehicle(kind: number, index: number) {
   index %= 3;
+  const cached = templates.get(kind + ":" + index);
+  if (cached) return animateVehicle(copyModel(cached), kind);
   const root = new T.Group(),
     parts = new Parts(),
     { width: w, length: l } = specs[kind];
@@ -369,9 +406,7 @@ function vehicle(kind: number, index: number) {
   );
   rider.root.scale.setScalar(moto ? 0.96 : 0.78);
   root.add(rider.root);
-  const stop = new T.MeshBasicMaterial({ color: 0xff1d05 }),
-    lights = new T.MeshBasicMaterial({ color: 0xfff7cf }),
-    flash = new T.MeshBasicMaterial({ color: 0xff9912 });
+
   for (const s of moto ? [0] : [-1, 1]) {
     box(
       s * w * 0.39,
@@ -404,49 +439,46 @@ function vehicle(kind: number, index: number) {
   indicator.material = flash;
   indicator.castShadow = false;
   const detail = [...root.children];
-  if (moto) {
-    box(0, 0.67, 0, 0.5, 0.49, 1.85, paint, 0.11);
-    box(0, 1.16, 0, 0.53, 0.91, 0.43, black, 0.18);
-  } else {
-    box(0, 0.62, 0, w, 0.93, l, paint, 0.11);
-    box(
-      0,
-      (top + 1) / 2,
-      0,
-      w * 0.9,
-      top - 0.92,
-      bus || van || truck ? l * 0.95 : l * 0.665,
-      glass,
-      0.1,
-    );
-    box(
-      0,
-      top,
-      0,
-      w * 0.95,
-      0.136,
-      bus || van || truck ? l * 0.96 : l * 0.676,
-      paint,
-      0,
-    );
-  }
-  const silhouette = parts.mesh(root);
-  silhouette.material = bodyFinish;
-  silhouette.castShadow = false;
-  // Pool instances share immutable geometry, including the jointed driver.
-  const cacheKey = kind + ":" + index,
-    cached = templates.get(cacheKey),
-    geometries: T.BufferGeometry[] = [];
+  const silhouette = makeSilhouette(kind, paint);
+  root.add(silhouette);
   root.traverse((obj) => {
-    if (!(obj instanceof T.Mesh)) return;
-    const i = geometries.length;
-    if (cached) {
-      obj.geometry.dispose();
-      obj.geometry = cached[i];
-    }
-    geometries.push(obj.geometry);
+    if (obj instanceof T.Mesh)
+      obj.material = lodMaterial(
+        obj === silhouette ? bodyFinish : (obj.material as T.Material),
+        bus || truck,
+        obj === silhouette,
+      );
   });
-  if (!cached) templates.set(cacheKey, geometries);
+  const model = {
+    root,
+    body,
+    wheels,
+    rider: rider.root,
+    brake,
+    lamps,
+    indicator,
+    silhouette,
+    detail,
+  };
+  templates.set(kind + ":" + index, model);
+  return animateVehicle(model, kind);
+}
+function animateVehicle(model: Model, kind: number) {
+  const wheel = kind === 1 || kind === 3 ? 0.474 : kind === 2 ? 0.314 : 0.346;
+  const {
+    root,
+    body,
+    wheels,
+    rider,
+    brake,
+    lamps,
+    indicator,
+    silhouette,
+    detail,
+  } = model;
+  const w = specs[kind].width,
+    moto = kind === 2,
+    heavy = kind === 1 || kind === 3;
   let nextWheel = 0;
   return {
     root,
@@ -460,15 +492,17 @@ function vehicle(kind: number, index: number) {
         moto ? T.MathUtils.clamp(c.turn * c.speed * 0.132, -0.34, 0.34) : 0,
         "YXZ",
       );
-      const close = dist < 78;
-      silhouette.visible = !close;
+      const start =
+        lodQuality.value === 0 ? (heavy ? 60 : 45) : heavy ? 100 : 80;
+      const close = dist < start + 35 + specs[kind].length;
+      silhouette.visible = dist > start - specs[kind].length;
       for (const obj of detail) obj.visible = close;
       if (!close) return;
       brake.visible = c.braking;
       lamps.visible = night > 0.25 || moto;
       indicator.visible = abs(c.turn) > 0.079 && sin(t * 8) > 0;
       indicator.position.x = -Math.sign(c.turn) * w * 0.434;
-      rider.root.visible = moto || dist < 42;
+      rider.visible = moto || dist < 42;
       body.castShadow = dist < 62;
       if (dist > 45 && t < nextWheel) return;
       nextWheel = t + 1 / 12;
@@ -532,7 +566,8 @@ export function fleet(scene: T.Scene) {
       lightGroups.push({ z, side: i % 2 === 1, head });
     }
   const counts = new Uint8Array(specs.length);
-  return (d: Drive, traffic: Traffic, q: number, night: number) => {
+  const update = (d: Drive, traffic: Traffic, q: number, night: number) => {
+    lodQuality.value = q;
     for (const m of stationary)
       m.visible = m.position.distanceToSquared(d.position) < 17000;
     counts.fill(0);
@@ -560,4 +595,23 @@ export function fleet(scene: T.Scene) {
         list[i].root.visible = false;
     });
   };
+  return Object.assign(update, {
+    async prepare(progress: (done: number, total: number) => void) {
+      const total = specs.length * 3;
+      let done = 0;
+      for (let kind = 0; kind < specs.length; kind++)
+        for (let slot = 0; slot < 3; slot++) {
+          if (!pool[kind][slot]) {
+            const obj = vehicle(kind, slot);
+            obj.root.visible = false;
+            scene.add(obj.root);
+            pool[kind].push(obj);
+          }
+          progress(++done, total);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        }
+    },
+  });
 }

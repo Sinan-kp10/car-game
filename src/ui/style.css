@@ -368,3 +368,30 @@ article .about p {
   display: block;
   margin-top: 0.5em;
 }
+
+#load {
+  z-index: 20;
+  background: radial-gradient(ellipse at 50% 35%, #263b30, #090f0c 75%);
+  backdrop-filter: none;
+  text-align: center;
+  padding: 5vw;
+}
+#load small {
+  font: 600 12px Inter;
+  letter-spacing: 0.18em;
+  color: #d8a65e;
+}
+#load strong {
+  font: italic 900 clamp(48px, 8vw, 90px) "Barlow Condensed";
+  letter-spacing: 0.025em;
+}
+#load progress {
+  width: min(440px, 75vw);
+  height: 9px;
+}
+#load p {
+  font: 400 12px Inter;
+  color: #9eaea2;
+  max-width: 380px;
+  line-height: 1.7;
+}

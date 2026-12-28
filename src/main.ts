@@ -433,7 +433,7 @@ async function start() {
     if (!game) {
       menu.inert = true;
       load.hidden = false;
-      await stage(1, "Initializing physics");
+      await stage(0, "Initializing physics");
 
       await R.init();
       const canvas = document.createElement("canvas");
@@ -442,22 +442,27 @@ async function start() {
       renderer = new T.WebGLRenderer({ canvas, antialias: true });
       document.body.prepend(canvas);
       input(canvas);
-      await stage(2, "Loading forest and ground textures");
+      await stage(1, "Loading forest and ground textures");
       const loader = new T.TextureLoader();
       const [earth, plants] = await Promise.all(
         ["earth", "plants"].map((name) =>
           loader.loadAsync("./assets/" + name + ".png"),
         ),
       );
-      await stage(3, "Generating the mountain trails");
+      await document.fonts.ready;
+      await stage(2, "Generating the mountain trails");
       d = new Drive();
-      await stage(4, "Building the forest and vehicle");
+      await stage(3, "Building the forest and vehicle");
       game = view(renderer, d, earth, plants, signal);
       map = navigation(hud, game.base, d, toggleMap, signal, notify);
       game.quality(prefs.quality);
       game.state.weather = prefs.weather;
       game.state.day = prefs.day;
-      await stage(5, "Preparing shaders");
+      await stage(4, "Preparing shaders");
+      await game.prepare((done, total) => {
+        load.querySelector("div")!.textContent =
+          `Preparing essential resources ${done}/${total}`;
+      });
       for (let i = 0; i < 100; i++) d.tick(keys);
       // Compile the cockpit and initialize the mirror target behind the loading screen.
       game.state.mode = 1;
@@ -465,7 +470,7 @@ async function start() {
       game.state.mode = 0;
       game.state.snap = true;
       game.render(0.016, 1);
-      await frame();
+      await stage(5, "Finishing cockpit and rendering checks");
       const begin = performance.now();
       for (let i = 0; i < 3; i++) {
         game.render(0.016, 1);
@@ -480,6 +485,7 @@ async function start() {
         game.quality(0);
       }
       save();
+      await stage(6, "Ready to drive");
     } else if (!paused) {
       recover(true);
       game.state.mode = 0;
@@ -514,6 +520,7 @@ function loop(now: number) {
   const raw = Math.max(0, (now - last) * 0.001),
     delta = Math.min(raw, 0.15);
   last = now;
+  game.frameBudget(raw);
   acc += delta;
   while (acc >= dt) {
     d.tick(keys);

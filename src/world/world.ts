@@ -1,3 +1,4 @@
+import type { WorldStream } from "../rendering/streaming";
 import { district } from "./district.ts";
 import { structures } from "./structures.ts";
 
@@ -25,6 +26,7 @@ export function landscape(
   earth: T.Texture,
   plants: T.Texture,
   record: (lists: T.Matrix4[][]) => void,
+  stream: WorldStream,
 ) {
   earth.colorSpace = plants.colorSpace = T.SRGBColorSpace;
   const terrain = new T.MeshStandardMaterial({
@@ -100,43 +102,56 @@ export function landscape(
   });
   for (let X = 0; X < n; X += B)
     for (let Z = 0; Z < n; Z += B) {
-      const geo = new T.BufferGeometry(),
-        pos = [],
-        colors = [],
-        sand = [],
-        tracks = [];
-      for (let i = 0; i <= B; i++)
-        for (let j = 0; j <= B; j++) {
-          const x = (X + i) * step - size / 2,
-            z = (Z + j) * step - size / 2,
-            h = d.heights[(X + i) * (n + 1) + Z + j];
-          pos.push(x, h, z);
-          const m = materials(x, z),
-            offset = (X + i) * (n + 1) + Z + j,
-            slope =
-              Math.hypot(
-                d.heights[offset + (X + i < n ? n + 1 : -n - 1)] - h,
-                d.heights[offset + (Z + j < n ? 1 : -1)] - h,
-              ) / step;
-          sand.push(m.sand);
-          tracks.push(m.d);
-          colors.push(
-            m.grass,
-            Math.max(m.mud, 0.21 * (1 - smooth(Math.abs(m.d - 1), 0.1, 0.89))),
-            Math.max(m.stone, smooth(slope, 0.52, 1.04), smooth(h, 85, 125)),
-          );
-        }
-      geo.setAttribute("sand", new T.Float32BufferAttribute(sand, 1));
-      geo.setAttribute("rut", new T.Float32BufferAttribute(tracks, 1));
-      geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-      geo.setIndex(ids[0]);
-      geo.computeVertexNormals();
-      geo.computeBoundingSphere();
-      const mesh = new T.Mesh(geo, terrain);
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-      chunks.push(mesh);
+      stream.add(
+        (X + B / 2) * step - size / 2,
+        (Z + B / 2) * step - size / 2,
+        () => {
+          const geo = new T.BufferGeometry(),
+            pos = [],
+            colors = [],
+            sand = [],
+            tracks = [];
+          for (let i = 0; i <= B; i++)
+            for (let j = 0; j <= B; j++) {
+              const x = (X + i) * step - size / 2,
+                z = (Z + j) * step - size / 2,
+                h = d.heights[(X + i) * (n + 1) + Z + j];
+              pos.push(x, h, z);
+              const m = materials(x, z),
+                offset = (X + i) * (n + 1) + Z + j,
+                slope =
+                  Math.hypot(
+                    d.heights[offset + (X + i < n ? n + 1 : -n - 1)] - h,
+                    d.heights[offset + (Z + j < n ? 1 : -1)] - h,
+                  ) / step;
+              sand.push(m.sand);
+              tracks.push(m.d);
+              colors.push(
+                m.grass,
+                Math.max(
+                  m.mud,
+                  0.21 * (1 - smooth(Math.abs(m.d - 1), 0.1, 0.89)),
+                ),
+                Math.max(
+                  m.stone,
+                  smooth(slope, 0.52, 1.04),
+                  smooth(h, 85, 125),
+                ),
+              );
+            }
+          geo.setAttribute("sand", new T.Float32BufferAttribute(sand, 1));
+          geo.setAttribute("rut", new T.Float32BufferAttribute(tracks, 1));
+          geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+          geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+          geo.setIndex(ids[0]);
+          geo.computeVertexNormals();
+          geo.computeBoundingSphere();
+          const mesh = new T.Mesh(geo, terrain);
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          chunks.push(mesh);
+        },
+      );
     }
   const seed = random(),
     props = new T.Group();
@@ -351,22 +366,24 @@ export function landscape(
       .filter((_, i) => i % 3 !== 2)
       .concat(canopy.filter((_, i) => i % 3 === 2));
     lists[1] = [];
-    const batches = lists.map((list, i) => {
-      const o = new T.InstancedMesh(
-        i === 4 ? rock : sprites[i],
-        i === 4 ? stone : i === 0 ? trees : foliage,
-        list.length,
-      );
-      list.forEach((m, j) => {
-        o.setMatrixAt(j, m);
-        const v = 0.38 + seed() * 0.46;
-        o.setColorAt(j, new T.Color(v * 0.89, v, v * 0.95));
+    stream.add(X + 32, Z + 32, () => {
+      const batches = lists.map((list, i) => {
+        const o = new T.InstancedMesh(
+          i === 4 ? rock : sprites[i],
+          i === 4 ? stone : i === 0 ? trees : foliage,
+          list.length,
+        );
+        list.forEach((m, j) => {
+          o.setMatrixAt(j, m);
+          const v = 0.38 + seed() * 0.46;
+          o.setColorAt(j, new T.Color(v * 0.89, v, v * 0.95));
+        });
+        o.receiveShadow = true;
+        scene.add(o);
+        return o;
       });
-      o.receiveShadow = true;
-      scene.add(o);
-      return o;
+      groups.push({ x: X + 32, z: Z + 32, batches });
     });
-    groups.push({ x: X + 32, z: Z + 32, batches });
   });
 
   const bark = new T.CylinderGeometry(0.27, 0.36, 6, 18, 8);
@@ -455,9 +472,10 @@ export function landscape(
       );
   };
   scene.add(peaks);
-  const valley = district(scene, terrain, foliage, sprites, earth);
+  const valley = district(scene, terrain, foliage, sprites, earth, stream);
   const last = new V();
-  let lastQ = -1;
+  let lastQ = -1,
+    revision = -1;
   return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
     valley(p, q, t, wet, night);
     peaks.material.color.setScalar(1 - night * 0.986);
@@ -467,7 +485,13 @@ export function landscape(
     time.value = t;
     terrain.roughness = 0.91 - wet * 0.63;
     terrain.color.setScalar(1 - wet * 0.4);
-    if (q === lastQ && last.distanceToSquared(p) < 4) return;
+    if (
+      q === lastQ &&
+      last.distanceToSquared(p) < 4 &&
+      revision === stream.revision
+    )
+      return;
+    revision = stream.revision;
     last.copy(p);
     lastQ = q;
     for (const m of sites) {
@@ -480,7 +504,7 @@ export function landscape(
       const dist = m.geometry.boundingSphere!.center.distanceTo(p);
       m.visible = dist < [190, 288, 435][q];
       m.geometry.setIndex(
-        ids[dist < 75 + q * 30 ? 0 : dist < 150 + q * 45 ? 1 : 2],
+        ids[dist < [55, 105, 135][q] ? 0 : dist < [110, 195, 240][q] ? 1 : 2],
       );
     }
     for (const g of groups) {
@@ -494,7 +518,7 @@ export function landscape(
           o.instanceMatrix.count *
             (i === 2 || i === 3
               ? [0.35, 0.7, 1][q]
-              : i === 0 && dist > 135 + q * 22
+              : i === 0 && (q === 0 || dist > 135 + q * 22)
                 ? 2 / 3
                 : 1),
         );

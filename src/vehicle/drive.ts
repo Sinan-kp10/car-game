@@ -89,6 +89,19 @@ export class Drive {
   impact = 0;
   safe = spawn;
   private recovery = new Recovery();
+  private scratch = {
+    vel: new V(),
+    up: new V(),
+    front: new V(),
+    origin: new V(),
+    normal: new V(),
+    f: new V(),
+    side: new V(),
+    local: new V(),
+    impulse: new V(),
+    down: new V(),
+  };
+  private ray = new R.Ray(new V(), new V());
   distance = 0;
   duration = 0;
   recover() {
@@ -204,9 +217,11 @@ export class Drive {
       p = this.position;
     this.prev.copy(p);
     this.oldQ.copy(q);
-    const vel = new V().copy(b.linvel()),
-      up = new V(0, 1, 0).applyQuaternion(q),
-      front = new V(0, 0, -1).applyQuaternion(q);
+    const { vel, up, front, origin, normal, f, side, local, impulse, down } =
+      this.scratch;
+    vel.copy(b.linvel());
+    up.set(0, 1, 0).applyQuaternion(q);
+    front.set(0, 0, -1).applyQuaternion(q);
     const speed = (this.speed = vel.dot(front)),
       v = Math.abs(speed);
     this.impact *= 0.95;
@@ -225,15 +240,16 @@ export class Drive {
       : (S && this.gear >= 0) || (W && this.gear < 0);
     const gas = this.manual ? W : this.gear < 0 ? S : W;
     this.throttle += ((gas && !this.braking ? 1 : 0) - this.throttle) * dt * 9;
-    // Bicycle-model steering envelope: tight parking turns, bounded lateral
-    // acceleration at speed. Smooth the actual angle used by wheels and hands.
-    const maxSteer = Math.min(
-      0.59,
-      Math.atan((2.88 * 6.2) / Math.max(1, v * v)),
-    );
+    // Progressive road-wheel authority; traction, not a hard lateral-g cap,
+    // limits cornering. Large parking lock tapers gently to motorway inputs.
+    const maxSteer = 0.035 + 0.685 / (1 + (Math.max(0, v - 3) / 9) ** 1.7);
     const target = (+k.has("KeyA") - +k.has("KeyD")) * maxSteer;
-    this.steer +=
-      (target - this.steer) * (1 - Math.exp(-dt * (v > 15 ? 4.5 : 7)));
+    const rate = 0.8 + 1.6 / (1 + v / 15);
+    this.steer += clamp(
+      (target - this.steer) * (1 - Math.exp(-dt * 8)),
+      -rate * dt,
+      rate * dt,
+    );
     const ratio = ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
@@ -255,11 +271,17 @@ export class Drive {
       clamp((torqueCutoff - this.rpm) / 700, 0, 1);
     const power =
       (this.shift ? 0 : (torque * ratio * 0.89) / radius) / (this.four ? 4 : 2);
-    b.applyImpulse(vel.clone().multiplyScalar(-dt * vel.length() * 0.84), true);
+    b.applyImpulse(
+      impulse.copy(vel).multiplyScalar(-dt * vel.length() * 0.84),
+      true,
+    );
     for (const t of this.wheels) {
-      const origin = new V(t.x, 0.23, t.z).applyQuaternion(q).add(p);
+      origin.set(t.x, 0.23, t.z).applyQuaternion(q).add(p);
+      down.copy(up).negate();
+      Object.assign(this.ray.origin, origin);
+      Object.assign(this.ray.dir, down);
       const hit = w.castRayAndGetNormal(
-        new R.Ray(origin, up.clone().negate()),
+        this.ray,
         1.27,
         true,
         undefined,
@@ -278,18 +300,17 @@ export class Drive {
       const length = hit.timeOfImpact - 0.23 - radius;
       t.travel = clamp(length, 0.18, 0.58);
       const pt = t.point.copy(origin).addScaledVector(up, -hit.timeOfImpact);
-      const normal = new V().copy(hit.normal);
+      normal.copy(hit.normal);
       if (normal.dot(up) < 0.25) {
         t.contact = false;
         continue;
       }
-      const f = front
-        .clone()
+      f.copy(front)
         .applyAxisAngle(up, t.z < 0 ? this.steer : 0)
         .projectOnPlane(normal)
         .normalize();
-      const side = f.clone().cross(normal);
-      const local = new V().copy(b.velocityAtPoint(pt));
+      side.copy(f).cross(normal);
+      local.copy(b.velocityAtPoint(pt));
       const vertical = local.dot(normal);
       const load = (t.load = clamp(
         (0.525 - length) * spring -
@@ -319,7 +340,8 @@ export class Drive {
       if (!locked)
         t.spin -=
           (dt * (longitudinal + t.slip * Math.sign(drive) * 4)) / radius;
-      const impulse = normal
+      impulse
+        .copy(normal)
         .multiplyScalar(load)
         .addScaledVector(f, fx * scale)
         .addScaledVector(side, fy * scale);
@@ -338,12 +360,12 @@ export class Drive {
         Math.min(left.load, right.load) * 0.4,
       );
       b.applyImpulseAtPoint(
-        up.clone().multiplyScalar(force * dt),
+        impulse.copy(up).multiplyScalar(force * dt),
         left.point,
         true,
       );
       b.applyImpulseAtPoint(
-        up.clone().multiplyScalar(-force * dt),
+        impulse.copy(up).multiplyScalar(-force * dt),
         right.point,
         true,
       );

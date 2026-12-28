@@ -71,10 +71,20 @@ for (const dir of [1, -1]) {
     if (bend >= 0 && !seen.includes(bend + 1)) seen.push(bend + 1);
     let speed = bend >= 0 ? 7.6 : 11;
     if (live) {
+      // Follow the intended lane corridor when yielding. A momentary steering
+      // yaw toward a parked shoulder vehicle must not deadlock the test driver.
+      const routeForward = new Vector3(
+        a.x - pts[index].x,
+        0,
+        a.z - pts[index].z,
+      ).normalize();
       for (const car of d.traffic.active) {
         const delta = car.p.clone().sub(d.position),
-          forward = delta.dot(v);
-        const side = Math.abs(delta.x * v.z - delta.z * v.x);
+          forward = delta.dot(routeForward);
+        const side = Math.abs(
+          (car.p.x - pts[index].x) * routeForward.z -
+            (car.p.z - pts[index].z) * routeForward.x,
+        );
         if (car.dir !== dir && delta.length() < 17)
           encounters.add(car.size.name);
         if (forward > 0 && side < 2.51 && Math.abs(delta.y) < 4) {

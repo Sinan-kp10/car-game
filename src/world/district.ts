@@ -1,3 +1,4 @@
+import type { WorldStream } from "../rendering/streaming";
 import * as T from "three";
 import { pieces, boards, clearSite, frame } from "./infrastructure.ts";
 import {
@@ -23,6 +24,7 @@ export function district(
   foliage: T.Material,
   sprites: T.BufferGeometry[],
   earth: T.Texture,
+  streamer: WorldStream,
 ) {
   const seed = random(9743),
     tile = 64,
@@ -110,7 +112,16 @@ export function district(
         for (const n of [0, 1, 2, 2, 1, 3]) {
           const m = corners[n];
           pos.push(m.x, m.y + lift, m.z);
-          colors.push(color.r, color.g, color.b);
+          const tint =
+            road.id === 21 && m.z < 410
+              ? color
+                  .clone()
+                  .lerp(
+                    new T.Color(0x8c8065),
+                    T.MathUtils.smoothstep(410 - m.z, 0, 64),
+                  )
+              : color;
+          colors.push(tint.r, tint.g, tint.b);
         }
       }
       const h = road.id > 27 ? 0.041 : 0.036;
@@ -129,7 +140,7 @@ export function district(
         road.id >= 23 &&
         axes.some((x) => abs(p.x - x) < 9) &&
         blocks.some((z) => abs(p.z - z) < 9);
-      if (!junction) {
+      if (!junction && !(road.id === 21 && p.z < 410)) {
         for (const s of [-1, 1])
           ribbon(-s * 0.29, -s * 0.135, h + 0.016, 0xe7e2d4, true);
         if (i % (road.id < 23 ? 5 : 3) < (road.id < 23 ? 2 : 1))
@@ -199,42 +210,44 @@ export function district(
   });
   for (let X = 0; X < nx; X += tile)
     for (let Z = 0; Z < nz; Z += tile) {
-      const g = new T.BufferGeometry(),
-        points = [],
-        colors = [],
-        blank = new T.BufferAttribute(new Float32Array((tile + 1) ** 2), 1);
-      for (let i = X; i <= X + tile; i++)
-        for (let j = Z; j <= Z + tile; j++) {
-          const x = i * 2 - 448,
-            z = j * 2 + 448,
-            k = i * (nz + 1) + j,
-            h = heights[k];
-          points.push(x, h, z);
-          const rock = T.MathUtils.smoothstep(
-            Math.hypot(
-              heights[k + (i === nx ? -1 : 1) * (nz + 1)] - h,
-              heights[k + (j === nz ? -1 : 1)] - h,
-            ),
-            0.84,
-            2.6,
-          );
-          colors.push(
-            z > 1822
-              ? 0.48 + 0.17 * sin(x * 0.11 + z * 0.03)
-              : 0.87 + 0.18 * sin(x * 0.29 + z * 0.04),
-            0.08,
-            rock,
-          );
-        }
-      g.setAttribute("position", new T.Float32BufferAttribute(points, 3));
-      g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-      g.setAttribute("sand", blank);
-      g.setAttribute("rut", blank);
-      g.setIndex(lod[0]);
-      g.computeVertexNormals();
-      const m = new T.Mesh(g, land);
-      m.receiveShadow = true;
-      add(m, 950, true);
+      streamer.add((X + tile / 2) * 2 - 448, (Z + tile / 2) * 2 + 448, () => {
+        const g = new T.BufferGeometry(),
+          points = [],
+          colors = [],
+          blank = new T.BufferAttribute(new Float32Array((tile + 1) ** 2), 1);
+        for (let i = X; i <= X + tile; i++)
+          for (let j = Z; j <= Z + tile; j++) {
+            const x = i * 2 - 448,
+              z = j * 2 + 448,
+              k = i * (nz + 1) + j,
+              h = heights[k];
+            points.push(x, h, z);
+            const rock = T.MathUtils.smoothstep(
+              Math.hypot(
+                heights[k + (i === nx ? -1 : 1) * (nz + 1)] - h,
+                heights[k + (j === nz ? -1 : 1)] - h,
+              ),
+              0.84,
+              2.6,
+            );
+            colors.push(
+              z > 1822
+                ? 0.48 + 0.17 * sin(x * 0.11 + z * 0.03)
+                : 0.87 + 0.18 * sin(x * 0.29 + z * 0.04),
+              0.08,
+              rock,
+            );
+          }
+        g.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+        g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+        g.setAttribute("sand", blank);
+        g.setAttribute("rut", blank);
+        g.setIndex(lod[0]);
+        g.computeVertexNormals();
+        const m = new T.Mesh(g, land);
+        m.receiveShadow = true;
+        add(m, 950, true);
+      });
     }
   const palette = new Map<string, T.MeshBasicMaterial>();
   for (const a of boards) {
@@ -527,7 +540,8 @@ export function district(
   scene.add(skyline);
   const last = new T.Vector3(0, 0, -999),
     ranges = [0.61, 0.82, 1];
-  let quality = -1;
+  let quality = -1,
+    revision = -1;
   return (p: T.Vector3, q: number, _t: number, wet: number, night: number) => {
     const vista = p.z > 550 && p.z < 1340 && q === 2;
     skyline.visible = vista;
@@ -535,17 +549,30 @@ export function district(
     lit.color.setScalar(1 + night * 3);
     asphalt.roughness = 0.9 - wet * 0.57;
     asphalt.color.setScalar(1 - wet * 0.36);
-    if (q === quality && last.distanceToSquared(p) < 9) return;
+    if (
+      q === quality &&
+      last.distanceToSquared(p) < 9 &&
+      revision === streamer.revision
+    )
+      return;
+    revision = streamer.revision;
     last.copy(p);
     quality = q;
     for (const { mesh, x, z, range, terrain } of layers) {
       const distance = Math.hypot(p.x - x, p.z - z);
       mesh.visible =
-        distance < range * ranges[q] || (vista && !!terrain && distance < 1550);
+        distance < (terrain && q === 0 ? 400 : range * ranges[q]) ||
+        (vista && !!terrain && distance < 1550);
       if (!mesh.visible) continue;
       if (terrain)
         mesh.geometry.setIndex(
-          lod[distance < 208 ? 0 : distance < 346 ? 1 : 2],
+          lod[
+            distance < [76, 140, 208][q]
+              ? 0
+              : distance < [160, 260, 346][q]
+                ? 1
+                : 2
+          ],
         );
       else if (mesh instanceof T.InstancedMesh)
         mesh.castShadow = q > 0 && distance < 112;
