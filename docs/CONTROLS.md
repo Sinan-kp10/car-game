@@ -7,13 +7,15 @@ Select Play and wait for terrain preparation. Start in automatic, high range and
 | W | Accelerate. In automatic, brake out of reverse and resume forward driving. |
 | S | Brake. In automatic, continue holding at low speed to reverse. |
 | A / D | Steer left / right |
-| Space | Hold rear handbrake |
+| Space | Toggle rear handbrake |
 | M | Switch automatic and manual |
-| Q / E | Shift down / up in manual through R, N and 1–6 |
+| Left Shift + Mouse | Hold Shift, move through neutral to 1?5, N or R, then release Shift to engage (manual only) |
 | F | Toggle rear-wheel drive and four-wheel drive |
-| L | Select low or high transfer range |
-| H | Toggle headlights |
-| C | Toggle chase and cockpit views |
+| G | Select low or high transfer range |
+| L | Toggle headlights |
+| H | Horn (hold) |
+| K | Show or hide controls |
+| V | Toggle chase and cockpit views |
 | Tab | Open or close the world map while driving. Escape also closes the map. |
 | Right or left drag | Orbit in chase or look around the cabin. Release to allow recentering. |
 | Scroll | Adjust chase distance |
@@ -21,9 +23,11 @@ Select Play and wait for terrain preparation. Start in automatic, high range and
 | Escape | Pause, resume or close a menu panel |
 | F3 | Toggle performance measurements |
 
-In manual, stop and shift down through neutral to R, then use W to drive backwards. S is always the service brake in manual. Use low range before steep climbs and feather the throttle over wet rock. Relaunching remembers the transmission preference. A restart returns you to the southern clearing.
+In manual, stop, hold Left Shift and move the lever through neutral to R, release Shift, then use W to drive backwards. S is always the service brake in manual. Use low range before steep climbs and feather the throttle over wet rock. Relaunching remembers the transmission preference. A restart returns you to the southern clearing.
 
 Use the two lower-right menu icons to mute or enter fullscreen. Press Apply after changing settings. Fullscreen depends on browser support and must be requested again on a new visit. Browsers can consume Escape when leaving fullscreen.
+
+Gear movement is relative to the mouse position when Shift is held. Small movements stay inside the detent. Move roughly 100 pixels to leave or enter a slot and 90 pixels per column through neutral; reverse requires an extra push. Partial entry after crossing neutral leaves the transmission in neutral. The Controls [K] button and selector are integrated in the speedometer panel.
 
 ## Time and weather
 
@@ -49,6 +53,6 @@ Choose Restart drive from pause and confirm Restart for a fresh run in Cedar Val
 
 ## Cockpit
 
-Use C and drag with the right mouse button. Look down to the left for the manual gear lever. The transfer selector responds to F and L. The cluster shows actual speed, engine speed, drive mode, range, gear and warnings. Rain activates the wipers automatically. Side mirrors are disabled on Low.
+Use V and drag with the right mouse button. Look down to the left for the manual gear lever. The transfer selector responds to F and G. The cluster shows actual speed, engine speed, drive mode, range, gear and warnings. Rain activates the wipers automatically. Side mirrors are disabled on Low.
 
 Hold B for the dual-tone horn; release to stop. Map, pause, reset and focus loss stop it automatically. H remains headlights.

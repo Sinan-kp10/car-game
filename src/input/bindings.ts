@@ -15,8 +15,8 @@ export const controls = {
   panel: "KeyK",
   pause: "Escape",
   debug: "F3",
-  down: "KeyQ",
-  up: "KeyE",
+  selector: "ShiftLeft",
 } as const;
 export type Action = keyof typeof controls;
-export const label = (code: string) => code.replace(/^Key/, "");
+export const label = (code: string) =>
+  code === "ShiftLeft" ? "Left Shift" : code.replace(/^Key/, "");

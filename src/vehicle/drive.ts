@@ -1,3 +1,4 @@
+import { HPattern } from "../input/h-pattern.ts";
 import type { Traffic } from "../traffic/traffic.ts";
 import { valleyGrid, nx, nz, startTown, south } from "../world/valley.ts";
 import { Recovery } from "./recovery.ts";
@@ -16,6 +17,7 @@ import {
 export const dt = 1 / 120,
   radius = 0.483,
   ratios = [-3.54, 0, 3.8, 2.25, 1.57, 1.13, 0.86, 0.69];
+export const manualGears = 5;
 export const forwardGears = ratios.length - 2;
 export const maxRpm = 6200,
   torqueCutoff = 6050;
@@ -75,6 +77,9 @@ export class Drive {
   trafficQuality = 1;
   gear = 1;
   manual = false;
+  selecting = false;
+  clutch = 1;
+  selector = new HPattern();
   four = true;
   low = false;
   lights = false;
@@ -192,23 +197,67 @@ export class Drive {
       t.kind = "dirt";
     }
     this.gear = 1;
+    this.selecting = false;
+    this.clutch = 1;
+    this.selector.setGear(1, true);
     this.rpm = 850;
     this.syncObstacles();
     this.world.step();
     this.body.setLinvel(new V(), true);
     this.body.setAngvel(new V(), true);
   }
+  beginSelection() {
+    if (!this.manual || this.selecting) return false;
+    this.selector.setGear(this.gear, true);
+    this.selecting = true;
+    this.clutch = 0;
+    return true;
+  }
+  endSelection(confirm = true) {
+    if (!this.selecting) return;
+    this.selecting = false;
+    const reason =
+      confirm && this.manual
+        ? this.change(this.selector.gear ?? this.selector.fallback)
+        : undefined;
+    this.selector.setGear(this.gear);
+    return reason;
+  }
+  setManual(manual: boolean) {
+    this.endSelection(false);
+    this.manual = manual;
+    if (manual && this.gear > manualGears) {
+      this.gear = 0;
+      this.change(manualGears);
+    }
+    this.selector.setGear(this.gear > manualGears ? 0 : this.gear);
+  }
   change(g: number) {
-    const next = clamp(g, -1, forwardGears);
-    if (next === this.gear)
-      return g < -1 ? "Already in reverse" : "Already in top gear";
+    const next = clamp(
+      Math.round(g),
+      -1,
+      this.manual ? manualGears : forwardGears,
+    );
+    if (next === this.gear) return;
     if (next * this.speed < 0 && Math.abs(this.speed) > 1)
       return "Slow down to change direction";
+    if (
+      this.manual &&
+      next !== 0 &&
+      (Math.abs(this.speed * ratios[next + 1] * 4.1 * (this.low ? 2.42 : 1)) *
+        9.55) /
+        radius >
+        torqueCutoff
+    )
+      return "Speed too high for selected gear";
     this.gear = next;
     this.shift = 0.21;
   }
   tick(k: Set<string>) {
     this.justReset = false;
+    if (!this.selecting)
+      this.selector.setGear(this.gear > manualGears ? 0 : this.gear);
+    this.selector.tick(dt);
     this.traffic?.tick(this, dt, this.trafficQuality);
     this.syncObstacles();
     const b = this.body,
@@ -249,7 +298,10 @@ export class Drive {
       -rate * dt,
       rate * dt,
     );
-    const ratio = ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
+    const ratio = this.selecting
+      ? 0
+      : ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
+    this.clutch = this.selecting ? 0 : Math.min(1, this.clutch + dt / 0.18);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
     this.rpm +=
@@ -269,7 +321,8 @@ export class Drive {
       this.throttle *
       clamp((torqueCutoff - this.rpm) / 700, 0, 1);
     const power =
-      (this.shift ? 0 : (torque * ratio * 0.89) / radius) / (this.four ? 4 : 2);
+      (this.shift ? 0 : (torque * ratio * 0.89 * this.clutch) / radius) /
+      (this.four ? 4 : 2);
     b.applyImpulse(
       impulse.copy(vel).multiplyScalar(-dt * vel.length() * 0.84),
       true,

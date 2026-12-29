@@ -339,18 +339,13 @@ article:has(.about) h2 {
   font-size: 3.6em;
   margin-bottom: 0.06em;
 }
-.inside .transfer,
-.inside .instruments {
+.inside .transfer {
   font-size: 0.7em;
 }
 @media (min-width: 1100px) {
-  .inside .scale,
-  .inside .tach,
-  .inside .transfer > svg,
-  .inside .readings {
+  .inside .transfer > svg {
     display: none;
   }
-  .inside .instruments,
   .inside .transfer {
     width: auto;
     min-width: 0;

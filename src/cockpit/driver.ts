@@ -222,41 +222,36 @@ export function driver(
     axis = new V(0, 0, 1),
     shiftRot = new T.Quaternion().setFromEuler(new T.Euler(0.95, -0.36, -0.6));
   let previous = 0,
-    gear = 1,
     phase = 1,
-    target = 1,
+    wasSelecting = false,
     manual = false;
-  function gate(n: number, m: boolean) {
-    if (!m) return [0, n < 0 ? -0.06 : n === 0 ? 0 : 0.06];
-    return n < 0
-      ? [-0.073, -0.047]
-      : n === 0
-        ? [0, 0]
-        : [(Math.floor((n - 1) / 2) - 1) * 0.046, n % 2 ? -0.047 : 0.047];
-  }
   return (d: Drive, dt: number, snap: boolean) => {
     const spin = d.steer * 10.8,
       delta = snap ? 0 : spin - previous;
     rim.rotation.z = previous = spin;
     if (snap || manual !== d.manual) {
       phase = 1;
-      gear = target = d.gear;
+      wasSelecting = d.selecting;
       manual = d.manual;
       for (const arm of arms) {
         arm.angle = 0;
         arm.release = false;
       }
     }
-    if (target !== d.gear) {
-      target = d.gear;
-      if (d.manual && phase >= 1) phase = 0;
-      else if (d.manual && phase > 0.57) phase = 0.36;
-    }
-    phase = Math.min(1, phase + dt / 0.69);
+    if (d.selecting) phase = Math.min(0.5, phase + dt / 0.25);
+    else phase = Math.min(1, phase + dt / 0.45);
+    if (d.selecting && !wasSelecting) phase = 0;
+    wasSelecting = d.selecting;
     const smooth = T.MathUtils.smoothstep,
       blend = smooth(phase, 0, 0.36) - smooth(phase, 0.6, 1);
-    if (phase >= 0.42) gear = target;
-    const [gx, gz] = gate(gear, d.manual);
+    const gx = d.manual ? d.selector.x * 0.046 : 0;
+    const gz = d.manual
+      ? d.selector.y * 0.047
+      : d.gear < 0
+        ? -0.06
+        : d.gear === 0
+          ? 0
+          : 0.06;
     stick.rotation.x = T.MathUtils.damp(
       stick.rotation.x,
       gz / 0.205,

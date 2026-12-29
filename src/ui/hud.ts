@@ -1,10 +1,4 @@
-import {
-  Drive,
-  forwardGears,
-  maxRpm,
-  torqueCutoff,
-  powered,
-} from "../vehicle/drive";
+import { Drive, maxRpm, torqueCutoff, powered } from "../vehicle/drive";
 import { controls, label } from "../input/bindings";
 
 const hint = (code: string) => `<kbd>${label(code)}</kbd>`;
@@ -36,9 +30,9 @@ export function createHud(
       <div class="tach" style="--red:${red}%"><div id="fill"></div></div>
       <div class="readings">
         <div class="velocity"><strong id="speed"></strong><div>KM/H<br><b id="rpm"></b> RPM</div></div>
-        <div class="shift"><strong id="gear"></strong><div><div>${hint(k.manual)} <b id="mode"></b></div>
-        <div id="shifts">${hint(k.down)} − &nbsp; ${hint(k.up)} +</div></div></div>
+        <div class="shift"><div class="transmission-status">${hint(k.manual)} <b id="mode"></b><b id="gear" aria-label="Engaged gear"></b></div><div id="gear-selector"></div></div>
       </div>
+      <div class="instrument-actions"><button id="controls-button" type="button" aria-label="Controls">Controls ${hint(k.panel)}</button></div>
       <div class="signals">
         <div id="lights">${hint(k.lights)}<svg viewBox="0 0 30 24"><path d="M13 3Q9 12 13 21C34 21 34 3 13 3ZM8 5L1 8M8 11L1 14M8 17L1 20"/></svg>LIGHTS</div>
         <div id="parking">${hint(k.parking)}<svg viewBox="0 0 30 24"><circle cx="15" cy="12" r="9"/><path d="M6 3Q-2 12 6 21M24 3Q32 12 24 21M13 17V8H16A2.5 2.5 0 0 1 16 13H13"/></svg>HANDBRAKE</div>
@@ -57,7 +51,6 @@ export function createHud(
     fill = get("fill"),
     gear = get("gear"),
     mode = get("mode"),
-    shifts = get("shifts"),
     drive = get("drive"),
     range = get("range"),
     code = get("code"),
@@ -85,8 +78,6 @@ export function createHud(
     if (lastGear !== d.gear) {
       lastGear = d.gear;
       gear.textContent = d.gear < 0 ? "R" : d.gear === 0 ? "N" : String(d.gear);
-      shifts.classList.toggle("top", d.gear === forwardGears);
-      shifts.classList.toggle("reverse", d.gear === -1);
     }
     const state =
       +d.manual |
@@ -99,7 +90,6 @@ export function createHud(
         notify(d.parking ? "Handbrake engaged" : "Handbrake released");
       flags = state;
       mode.textContent = d.manual ? "MANUAL" : "AUTO";
-      shifts.classList.toggle("enabled", d.manual);
       drive.textContent = d.four ? "4WD" : "2WD";
       range.textContent = d.low ? "LOW" : "HIGH";
       range.classList.toggle("low", d.low);

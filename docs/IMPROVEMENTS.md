@@ -1,6 +1,6 @@
 # TrailForge focused update verification
 
-Same project and version: 1.0.0. No new dependencies.
+Same project, current version: 1.1.1. The manual transmission update adds a five-speed H-pattern selector, clutch isolation, shift protection and synchronized cockpit animation. Earlier improvements below remain unchanged. No new dependencies.
 
 ## Changes
 

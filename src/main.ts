@@ -1,6 +1,7 @@
 import { challenges } from "./world/trials";
-import { controls as bind, label } from "./input/bindings";
+import { controls as bind } from "./input/bindings";
 import { createDrivingControls, controlsMarkup } from "./ui/controls";
+import { createShifter } from "./ui/shifter";
 import { createHud } from "./ui/hud";
 import "./ui/style.css";
 import "./ui/hud.css";
@@ -72,7 +73,12 @@ function input(canvas: HTMLCanvasElement) {
   canvas.addEventListener(
     "pointerdown",
     (e) => {
-      if (!playing || ![0, 2].includes(e.button) || pointer !== undefined)
+      if (
+        !playing ||
+        d.selecting ||
+        ![0, 2].includes(e.button) ||
+        pointer !== undefined
+      )
         return;
       e.preventDefault();
       canvas.focus({ preventScroll: true });
@@ -85,7 +91,7 @@ function input(canvas: HTMLCanvasElement) {
   canvas.addEventListener(
     "pointermove",
     (e) => {
-      if (!playing || e.pointerId !== pointer) return;
+      if (!playing || d.selecting || e.pointerId !== pointer) return;
       if (!(e.buttons & 3)) return endDrag();
       const s = game.state,
         f = 0.001 + prefs.sensitivity * 0.000078;
@@ -117,7 +123,7 @@ function input(canvas: HTMLCanvasElement) {
     (e) => {
       if (playing) {
         e.preventDefault();
-        if (!game.state.mode)
+        if (!d.selecting && !game.state.mode)
           game.state.zoom = clamp(
             game.state.zoom + e.deltaY * 0.001,
             0.74,
@@ -183,32 +189,24 @@ let game: ReturnType<typeof view>,
   debug = false,
   busy = false;
 const cluster = createHud(hud, notify);
+const shifter = createShifter(hud, () => d, signal);
 const trials = challenges(hud, notify);
-const drivingControls = createDrivingControls(hud, (action, held) => {
-  const code = bind[action];
-  if (held === undefined) activate(code);
-  else {
-    if (!playing && held) return;
-    if (held) pointerKeys.add(code);
-    else pointerKeys.delete(code);
-    syncHeld(code);
-  }
-});
+const drivingControls = createDrivingControls(hud);
 let timeout = 0;
 const keys = new Set<string>();
-const keyboardKeys = new Set<string>(),
-  pointerKeys = new Set<string>();
+const keyboardKeys = new Set<string>();
 function syncHeld(code: string) {
-  const held = keyboardKeys.has(code) || pointerKeys.has(code);
+  const held = keyboardKeys.has(code);
   if (held) keys.add(code);
   else keys.delete(code);
   if (code === bind.horn)
     audio?.setHorn(held, prefs.engine * 0.01, !!game?.state.mode);
 }
 function clearInput() {
+  d?.endSelection(false);
+  shifter.update();
   keys.clear();
   keyboardKeys.clear();
-  pointerKeys.clear();
   audio?.setHorn(false);
 }
 function notify(msg: string) {
@@ -245,7 +243,7 @@ function save() {
   if (game) {
     game.state.weather = prefs.weather;
     game.state.day = prefs.day;
-    d.manual = prefs.manual;
+    d.setManual(prefs.manual);
     if (game.state.quality !== prefs.quality) game.quality(prefs.quality);
   }
 }
@@ -539,7 +537,7 @@ function loop(now: number) {
   );
   hud.classList.toggle("inside", !!game.state.mode);
   cluster(d);
-  drivingControls.update(d, !!game.state.mode, !!audio?.hornHeld);
+  shifter.update();
   map.tick(now);
   trials.tick(d, delta);
   frames++;
@@ -613,17 +611,14 @@ function activate(k: string) {
     case bind.recover:
       recover();
       break;
-    case bind.down:
-    case bind.up:
-      if (d.manual) {
-        const reason = d.change(d.gear + (k === bind.down ? -1 : 1));
-        notify(
-          reason ??
-            (d.gear < 0 ? "Reverse" : d.gear ? "Gear " + d.gear : "Neutral"),
-        );
-      } else notify("Press " + label(bind.manual) + " for manual shifting");
+    case bind.selector:
+      if (d.beginSelection()) {
+        endDrag();
+        shifter.update();
+      }
       break;
     case bind.camera:
+      if (d.selecting) break;
       game.state.mode = (game.state.mode + 1) % 2;
       if (audio?.hornHeld)
         audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
@@ -667,6 +662,11 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (e) => {
+    if (e.code === bind.selector && d?.selecting) {
+      const reason = d.endSelection(playing);
+      if (reason) notify(reason);
+      shifter.update();
+    }
     keyboardKeys.delete(e.code);
     syncHeld(e.code);
   },

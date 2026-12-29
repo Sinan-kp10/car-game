@@ -182,10 +182,10 @@ export function cabin(car: T.Group, scene: T.Scene, renderer: T.WebGLRenderer) {
   ctx.fillRect(0, 0, 128, 128);
   ctx.fillStyle = "white";
   ctx.font = "bold 27px sans-serif";
-  ctx.fillText("R 1 3 5", 12, 40);
-  ctx.fillText("  2 4 6", 16, 105);
-  ctx.fillRect(18, 59, 93, 4);
-  for (let i = 0; i < 4; i++) ctx.fillRect(18 + i * 30, 45, 4, i ? 31 : 18);
+  ctx.fillText("1 3 5", 24, 40);
+  ctx.fillText("2 4 R", 24, 105);
+  ctx.fillRect(28, 59, 72, 4);
+  for (let i = 0; i < 3; i++) ctx.fillRect(28 + i * 36, 45, 4, 31);
   put(
     stick,
     new T.PlaneGeometry(0.044, 0.044),

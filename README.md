@@ -13,7 +13,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open the local address Vite prints, normally http://localhost:5173/. Choose Play. Use W to accelerate, A and D to steer and S to slow down. Press C for the cockpit. Hold the right mouse button to look around. Press Tab to view the map and click to mark a destination. Press Escape to pause. See [CONTROLS.md](docs/CONTROLS.md) for shifting, recovery and camera controls.
+Open the local address Vite prints, normally http://localhost:5173/. Choose Play. Use W to accelerate, A and D to steer and S to slow down. Press V for the cockpit. Hold the right mouse button to look around. Press Tab to view the map and click to mark a destination. Press Escape to pause. See [CONTROLS.md](docs/CONTROLS.md) for shifting, recovery and camera controls.
 
 On macOS, Linux or Windows Command Prompt, use npm in place of npm.cmd. The first install requires npm registry access. Use npm ci for a locked installation.
 
@@ -47,9 +47,13 @@ For Vercel, import the project as Vite, use npm run build and select dist as the
 - src/traffic/traffic.ts handles lane progress, speed planning, the intersection clock, vehicle queues and nearby kinematic bodies. src/traffic/fleet.ts draws pooled vehicle models and signals. src/traffic/people.ts poses pedestrian joints in shared instance buffers. Signal lights and pedestrians use the same clock.
 - Road surveys and collision descriptions are prepared at startup. Nearby terrain and vegetation buffers are prepared behind the loading screen; distant render chunks stream during travel. Rendering and active physics use distance limits. There is no remote tile service or per-region load screen.
 
+## Manual transmission
+
+Version 1.1.1 adds a five-speed H-pattern manual selector. Hold Left Shift, move the mouse deliberately along the H tracks through neutral, then release Shift to engage. The integrated speedometer selector uses relative movement, a dead zone and detents; reverse needs an extra push. Controls are available through K or the compact speedometer button. The selector opens the clutch while held, blocks unsafe direction changes and over-rev shifts, and animates the cockpit lever and hand. Automatic mode retains six forward ratios. Run `npm run test:shifter` for browser interaction checks.
+
 ## Current improvements
 
-The existing 1.0.0 project now includes progressive steering, axle anti-roll, neutral smoked glass, shaped pooled traffic models, five mountain bends, a concrete tea terrace, an open viewpoint, a contour map and a hold-to-sound B-key horn. The unsupported waterfall was removed. See [IMPROVEMENTS.md](docs/IMPROVEMENTS.md) for verification and limitations.
+The existing 1.1.1 project now includes progressive steering, axle anti-roll, neutral smoked glass, shaped pooled traffic models, five mountain bends, a concrete tea terrace, an open viewpoint, a contour map and a hold-to-sound H-key horn. The unsupported waterfall was removed. See [IMPROVEMENTS.md](docs/IMPROVEMENTS.md) for verification and limitations.
 
 ## Test
 

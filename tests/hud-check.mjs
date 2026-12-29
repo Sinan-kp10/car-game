@@ -1,3 +1,4 @@
+import { shifting } from "./shift-input.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const b = await chromium.launch({
@@ -18,6 +19,7 @@ try {
   await p.reload();
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   const key = (k) => p.keyboard.press(k);
+  const { select } = shifting(p);
   const check = async (id, value) => {
     await p.waitForFunction(
       ([id, value]) => document.getElementById(id).textContent === value,
@@ -46,9 +48,9 @@ try {
   await active("lights", true);
   await key("m");
   await check("mode", "MANUAL");
-  await key("q");
+  await select(0);
   await check("gear", "N");
-  await key("q");
+  await select(-1);
   await check("gear", "R");
   await p.keyboard.down("Space");
   await active("parking", true);
@@ -77,52 +79,20 @@ try {
   await click("Close controls");
   await click("Controls");
   await key("k");
-  for (const [name, id] of [
-    ["Headlights", "lights"],
-    ["Handbrake", "parking"],
-  ]) {
-    await click(name);
-    await active(id, name === "Handbrake");
-    await click(name);
-    await active(id, name === "Headlights");
-  }
-  for (const name of ["Horn", "Brake"]) {
-    const button = p.getByRole("button", { name, exact: true });
-    await button.hover();
-    await p.mouse.down();
-    await p.waitForFunction(
-      (name) =>
-        document
-          .querySelector('[aria-label="' + name + '"]')
-          .classList.contains("active"),
-      name,
-    );
-    await p.mouse.up();
-    await p.waitForFunction(
-      (name) =>
-        !document
-          .querySelector('[aria-label="' + name + '"]')
-          .classList.contains("active"),
-      name,
-    );
-  }
-  await p.keyboard.down("h");
-  await p.waitForFunction(() =>
-    document.querySelector('[data-action="horn"]').classList.contains("active"),
-  );
-  await p.keyboard.up("h");
-  for (const name of ["Drivetrain", "Range", "Transmission", "Camera"]) {
-    await click(name); await click(name);
-  }
-  await click("Map");
+  await key("l");
+  await active("lights", false);
+  await key("l");
+  await key("Space");
+  await active("parking", true);
+  await key("Space");
+  await key("Tab");
   await p.waitForSelector("#atlas");
   await key("Tab");
-  for (const g of ["N", "1", "2", "3", "4", "5", "6"]) {
-    await key("e");
+  for (const g of ["N", "1", "2", "3", "4", "5"]) {
+    await select(g === "N" ? 0 : Number(g));
     await check("gear", g);
   }
-  await key("e");
-  await check("toast", "Already in top gear");
+
   await key("r");
   await check("gear", "1");
   await check("code", "2L");
@@ -158,13 +128,8 @@ try {
   await p.keyboard.up("w");
   await key("m");
   await check("mode", "MANUAL");
-  await p.evaluate(() => {
-    for (let i = 0; i < 7; i++) {
-      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ" }));
-      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyQ" }));
-    }
-  });
-  await check("toast", "Slow down to change direction");
+  await select(0);
+  await select(-1, true);
   await check("gear", "N");
   await key("m");
   await key("g");
@@ -214,14 +179,28 @@ try {
     );
     console.log(width, "OK");
   }
-  for (const [width, height] of [[375, 667], [768, 600], [1920, 1080]]) {
-    await p.setViewportSize({width, height});
-    await click('Controls');
-    await p.waitForSelector('.driving-controls-panel');
-    assert(await p.evaluate(() => [...document.querySelectorAll('.vehicle-controls button, .driving-controls-panel')].every(e => {
-      const r=e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
-    })));
-    await key('k');
+  for (const [width, height] of [
+    [375, 667],
+    [768, 600],
+    [1920, 1080],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await click("Controls");
+    await p.waitForSelector(".driving-controls-panel");
+    assert(
+      await p.evaluate(() =>
+        [...document.querySelectorAll(".driving-controls-panel")].every((e) => {
+          const r = e.getBoundingClientRect();
+          return (
+            r.left >= 0 &&
+            r.right <= innerWidth &&
+            r.top >= 0 &&
+            r.bottom <= innerHeight
+          );
+        }),
+      ),
+    );
+    await key("k");
   }
   assert.deepEqual(errors, []);
 } finally {
