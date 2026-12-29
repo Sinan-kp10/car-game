@@ -1,6 +1,6 @@
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { ground, random, roads } from "./map.ts";
+import { ground, random, roads, mudBedAt, technicalBridges } from "./map.ts";
 import { nearest, highlandTrail } from "./network.ts";
 import type { Drive } from "../vehicle/drive";
 
@@ -525,33 +525,155 @@ export function generateRockSpecs(): {
     );
   }
 
-  // Reuse the existing climbable hulls and streamed collision activation.
-  for (const [lo, hi, kind, height] of [
-    [0.36, 0.4, 3, 0.22],
-    [0.62, 0.65, 1, 0.32],
-    [0.89, 0.92, 2, 0.38],
-  ] as const) {
-    for (
-      let i = Math.floor(highlandTrail.points.length * lo);
-      i < highlandTrail.points.length * hi;
-      i += 2
-    ) {
-      const p = highlandTrail.points[i],
-        next = highlandTrail.points[i + 1];
-      const yaw = Math.atan2(next.x - p.x, next.z - p.z);
-      for (const side of [-1, 1]) {
-        const off = side * (0.85 + rng() * 0.25);
-        place(
-          kind,
-          p.x + Math.cos(yaw) * off,
-          p.z - Math.sin(yaw) * off,
-          0.8 + rng() * 0.35,
-          height * (side === (i % 4 ? 1 : -1) ? 1 : 0.6),
-          1.3,
-          yaw,
-          0.02,
-        );
+  // Natural clustered rock distribution across Highland Pass & main world
+  // (irregular spacing, varied sizes, half-road dodge boulders, narrow squeezes, & mixed mud+rock).
+  const onBridgeClear = (x: number, z: number) =>
+    technicalBridges.some(
+      (tb) =>
+        Math.abs(x - tb.x) < (tb.axis === "x" ? tb.span * 0.65 + 4 : 6) &&
+        Math.abs(z - tb.z) < (tb.axis === "z" ? tb.span * 0.65 + 4 : 6),
+    );
+  const pts = highlandTrail.points;
+  const clusters: [number, number, number, number][] = [
+    // [startFrac, endFrac, count, maxProtrude]
+    [0.04, 0.09, 26, 0.28],
+    [0.15, 0.21, 34, 0.36],
+    [0.34, 0.425, 52, 0.44],
+    [0.46, 0.525, 34, 0.38],
+    [0.59, 0.68, 56, 0.48],
+    [0.72, 0.785, 34, 0.42],
+    [0.86, 0.945, 48, 0.48],
+  ];
+  for (const [lo, hi, count, maxPro] of clusters) {
+    const i0 = Math.floor(pts.length * lo);
+    const i1 = Math.floor(pts.length * hi);
+    for (let k = 0; k < count; k++) {
+      const u = (rng() + rng()) * 0.5;
+      const idx = Math.min(i1, i0 + Math.floor(u * (i1 - i0)));
+      const p = pts[idx];
+      const next = pts[Math.min(pts.length - 1, idx + 1)];
+      const tx = next.x - p.x;
+      const tz = next.z - p.z;
+      const tl = Math.max(0.01, Math.hypot(tx, tz));
+      const nx = -tz / tl;
+      const nz = tx / tl;
+      const lateral = (rng() * 2 - 1) * 2.55;
+      const rx = p.x + nx * lateral + (rng() - 0.5) * 0.85;
+      const rz = p.z + nz * lateral + (rng() - 0.5) * 0.85;
+      if (mudBedAt(rx, rz) || onBridgeClear(rx, rz)) continue;
+      const edge = Math.abs(lateral) > 1.8;
+      const protrude = edge
+        ? maxPro * (0.85 + rng() * 0.95)
+        : 0.14 + rng() * (maxPro - 0.1);
+      const sy = protrude / 0.7;
+      const w = edge ? 1.0 + rng() * 0.72 : 0.6 + rng() * 0.7;
+      const kind: RockKind = edge
+        ? rng() < 0.5
+          ? 4
+          : 0
+        : ([0, 1, 2, 3] as RockKind[])[Math.floor(rng() * 4)];
+      place(
+        kind,
+        rx,
+        rz,
+        w,
+        sy,
+        w * (0.72 + rng() * 0.52),
+        rng() * Math.PI * 2,
+        sy * 0.3,
+        (rng() - 0.5) * 0.28,
+        (rng() - 0.5) * 0.28,
+      );
+      if (k % 2 === 0) {
+        for (let s = 0; s < 2; s++) {
+          place(
+            3,
+            rx + (rng() - 0.5) * 2.2,
+            rz + (rng() - 0.5) * 2.2,
+            0.18 + rng() * 0.26,
+            0.06 + rng() * 0.1,
+            0.16 + rng() * 0.24,
+            rng() * Math.PI * 2,
+            0.03,
+            0,
+            0,
+            false,
+          );
+        }
       }
+    }
+  }
+  // Large half-road dodge boulders (leave ~3.4-3.9m clear driving path)
+  for (const [bx, bz, side] of [
+    [-82, -520, 1],
+    [14, -664, -1],
+    [-42, -712, 1],
+    [-68, -808, -1],
+    [82, -808, 1],
+    [48, -904, -1],
+  ] as const) {
+    if (mudBedAt(bx, bz) || onBridgeClear(bx, bz)) continue;
+    place(4, bx, bz + side * 2.05, 1.45, 1.55 + rng() * 0.35, 1.35, rng() * Math.PI, 0.36);
+  }
+  // Three natural narrow rock squeeze passages along Highland Pass
+  for (const [sx, sz] of [
+    [52, -664],
+    [-18, -808],
+    [-75, -904],
+  ] as const) {
+    place(4, sx, sz - 3.15, 1.45, 1.45, 1.65, rng() * Math.PI, 0.38);
+    place(4, sx, sz + 3.15, 1.45, 1.55, 1.65, rng() * Math.PI, 0.38);
+  }
+  // Mixed mud-and-rock challenges: protruding boulders anchored on compacted sub-base
+  // emerging right out of the 3 Highland deformable MudBeds (never floating).
+  for (const [mx, mz, span, count] of [
+    [-25, -616, 46, 10],
+    [25, -760, 52, 12],
+    [-38, -856, 44, 11],
+  ] as const) {
+    for (let k = 0; k < count; k++) {
+      const rx = mx + (rng() - 0.5) * span;
+      const rz = mz + (rng() - 0.5) * 4.4;
+      const bed = mudBedAt(rx, rz);
+      if (!bed) continue;
+      // Sit solidly on the rigid sub-base ground() and poke 0.16..0.38m above the mud top
+      const sy = (bed.depth + 0.16 + rng() * 0.22) / 0.72;
+      place(
+        rng() < 0.5 ? 0 : 1,
+        rx,
+        rz,
+        0.95 + rng() * 0.55,
+        sy,
+        0.88 + rng() * 0.45,
+        rng() * Math.PI * 2,
+        0.12,
+      );
+    }
+  }
+  // Submerged & emerging rocks inside Highland water crossings and rocky hairpin bends
+  for (const [wx, wz, cnt] of [
+    [0, -568, 4],
+    [68, -664, 4],
+    [-58, -712, 6],
+    [-88, -808, 4],
+    [144, -688, 6],
+    [144, -784, 6],
+  ] as const) {
+    for (let k = 0; k < cnt; k++) {
+      const rx = wx + (rng() - 0.5) * 4.4;
+      const rz = wz + (rng() - 0.5) * 4.8;
+      if (onBridgeClear(rx, rz)) continue;
+      const sy = (0.18 + rng() * 0.24) / 0.7;
+      place(
+        rng() < 0.5 ? 1 : 3,
+        rx,
+        rz,
+        0.82 + rng() * 0.48,
+        sy,
+        0.78 + rng() * 0.42,
+        rng() * Math.PI * 2,
+        sy * 0.34,
+      );
     }
   }
   return { physical, scatter };

@@ -1,6 +1,6 @@
-﻿import { Quaternion, Euler } from "three";
+import { Quaternion, Euler } from "three";
 import { bridges, trails, highlandSummit } from "./network.ts";
-import { ground } from "./map.ts";
+import { ground, roads, technicalBridges } from "./map.ts";
 type Finish = "wood" | "iron" | "amber" | "cement" | "brick" | "stone";
 type Piece = {
   x: number;
@@ -262,55 +262,180 @@ for (const id of [4, 6, 7, 9, 13, 19, 20]) {
 
 // Three closed sides and a split southern fence leave the summit approach open.
 for (const side of [-1, 1]) {
-  for (let z = -16; z <= 16; z += 4)
-    part(
-      "wood",
-      highlandSummit.x + side * 20,
-      highlandSummit.y + 0.8,
-      highlandSummit.z + z,
-      0.3,
-      1.9,
-      0.3,
-    );
-  for (const h of [0.5, 1.3])
+  for (let z = -16; z <= 16; z += 4) {
+    const px = highlandSummit.x + side * 20;
+    const pz = highlandSummit.z + z;
+    const bot = Math.min(highlandSummit.y, ground(px, pz)) - 2.0;
+    const top = highlandSummit.y + 1.25;
+    part("wood", px, (bot + top) * 0.5, pz, 0.28, top - bot, 0.28);
+  }
+  for (const h of [0.5, 1.05])
     part(
       "wood",
       highlandSummit.x + side * 20,
       highlandSummit.y + h,
       highlandSummit.z,
       0.22,
-      0.2,
+      0.18,
       34,
     );
 }
-for (let x = -20; x <= 20; x += 4)
-  part(
-    "wood",
-    highlandSummit.x + x,
-    highlandSummit.y + 0.8,
-    highlandSummit.z - 17,
-    0.3,
-    1.9,
-    0.3,
-  );
-for (const h of [0.5, 1.3])
+// North primary viewing cliff edge: slightly lower rail height for unobstructed panorama.
+for (let x = -20; x <= 20; x += 4) {
+  const px = highlandSummit.x + x;
+  const pz = highlandSummit.z - 17;
+  const bot = Math.min(highlandSummit.y, ground(px, pz)) - 2.0;
+  const top = highlandSummit.y + 1.05;
+  part("wood", px, (bot + top) * 0.5, pz, 0.28, top - bot, 0.28);
+}
+for (const h of [0.46, 0.92])
   part(
     "wood",
     highlandSummit.x,
     highlandSummit.y + h,
     highlandSummit.z - 17,
     40,
-    0.2,
+    0.18,
     0.22,
   );
-for (const side of [-1, 1])
-  for (const h of [0.5, 1.3])
+for (const side of [-1, 1]) {
+  for (const h of [0.5, 1.05])
     part(
       "wood",
       highlandSummit.x + side * 15,
       highlandSummit.y + h,
       highlandSummit.z + 17,
       10,
-      0.2,
+      0.18,
       0.22,
     );
+}
+
+// Technical dual-plank & traditional railed ravine bridges spanning carved ditches.
+for (const tb of technicalBridges) {
+  const half = tb.span / 2;
+  const x0 = tb.axis === "x" ? tb.x - half : tb.x;
+  const x1 = tb.axis === "x" ? tb.x + half : tb.x;
+  const z0 = tb.axis === "z" ? tb.z - half : tb.z;
+  const z1 = tb.axis === "z" ? tb.z + half : tb.z;
+  const y0 = ground(x0, z0);
+  const y1 = ground(x1, z1);
+  const midY = (y0 + y1) * 0.5;
+  const dy = y1 - y0;
+  const pitch = Math.atan2(dy, tb.span);
+  const deckLen = Math.hypot(tb.span + 1.2, dy);
+  const deckThick = 0.24;
+  const full = tb.kind === "full";
+  const deckW = tb.width ?? 3.4;
+  const plankW = 0.72;
+  const trackHalf = 0.944;
+
+  if (full) {
+    // Full wooden deck with curbs & side railings across mountain ravine
+    if (tb.axis === "x") {
+      part("wood", tb.x, midY - deckThick * 0.42, tb.z, deckLen, deckThick, deckW, true, 0, 0, pitch);
+    } else {
+      part("wood", tb.x, midY - deckThick * 0.42, tb.z, deckW, deckThick, deckLen, true, -pitch, 0, 0);
+    }
+    const railOff = deckW * 0.5 - 0.1;
+    for (const s of [-1, 1]) {
+      const rx = tb.x + (tb.axis === "z" ? s * railOff : 0);
+      const rz = tb.z + (tb.axis === "x" ? s * railOff : 0);
+      part(
+        "wood",
+        rx,
+        midY + 0.95,
+        rz,
+        tb.axis === "x" ? deckLen : 0.16,
+        0.16,
+        tb.axis === "z" ? deckLen : 0.16,
+        true,
+        tb.axis === "z" ? -pitch : 0,
+        0,
+        tb.axis === "x" ? pitch : 0,
+      );
+      part(
+        "wood",
+        rx,
+        midY + 0.48,
+        rz,
+        tb.axis === "x" ? deckLen : 0.14,
+        0.14,
+        tb.axis === "z" ? deckLen : 0.14,
+        true,
+        tb.axis === "z" ? -pitch : 0,
+        0,
+        tb.axis === "x" ? pitch : 0,
+      );
+      const postsCount = Math.max(3, Math.round(tb.span / 3));
+      for (let pi = 0; pi <= postsCount; pi++) {
+        const f = pi / postsCount - 0.5;
+        const px = tb.x + (tb.axis === "x" ? tb.span * f : s * railOff);
+        const pz = tb.z + (tb.axis === "z" ? tb.span * f : s * railOff);
+        const dyAt = y0 + (y1 - y0) * (f + 0.5);
+        part("wood", px, dyAt + 0.5, pz, 0.2, 1.15, 0.2);
+      }
+    }
+  } else {
+    // Dual narrow wheel tracks centered at exact vehicle track (+/-0.944m), open center gap, no railings
+    for (const s of [-1, 1]) {
+      if (tb.axis === "x") {
+        part("wood", tb.x, midY - deckThick * 0.42, tb.z + s * trackHalf, deckLen, deckThick, plankW, true, 0, 0, pitch);
+      } else {
+        part("wood", tb.x + s * trackHalf, midY - deckThick * 0.42, tb.z, plankW, deckThick, deckLen, true, -pitch, 0, 0);
+      }
+    }
+  }
+
+  // Grounded timber abutments & vertical piers extending beneath carved ravine floor
+  const pierSteps = tb.span > 12 ? [-0.46, -0.16, 0.16, 0.46] : [-0.46, 0, 0.46];
+  for (const f of pierSteps) {
+    const px = tb.x + (tb.axis === "x" ? tb.span * f : 0);
+    const pz = tb.z + (tb.axis === "z" ? tb.span * f : 0);
+    const deckY = y0 + (y1 - y0) * (f + 0.5) - deckThick * 0.9;
+    const bedY = ground(px, pz) - 1.2;
+    const pierH = Math.max(0.8, deckY - bedY);
+    const spanHalf = full ? deckW * 0.4 : trackHalf;
+    for (const s of [-1, 1]) {
+      const sx = px + (tb.axis === "z" ? s * spanHalf : 0);
+      const sz = pz + (tb.axis === "x" ? s * spanHalf : 0);
+      part("wood", sx, bedY + pierH * 0.5, sz, 0.28, pierH, 0.28);
+    }
+    part(
+      "wood",
+      px,
+      deckY - 0.14,
+      pz,
+      tb.axis === "z" ? (full ? deckW : 2.6) : 0.28,
+      0.24,
+      tb.axis === "x" ? (full ? deckW : 2.6) : 0.28,
+    );
+  }
+}
+
+// Larger partially embedded fallen log crossings across Highland Pass & main world trails.
+// Exposed heights (~0.24-0.36m) produce noticeable suspension compression & articulation.
+const logCrossings: [number, number, "x" | "z", [number, number, number][]][] = [
+  [-12, -520, "x", [[-1.9, 0.44, 0.12], [0.8, 0.5, -0.11]]],
+  [25, -568, "x", [[-2.4, 0.46, 0.09], [0.2, 0.54, -0.08], [2.9, 0.42, 0.14]]],
+  [-55, -664, "x", [[-1.5, 0.52, -0.14], [1.6, 0.46, 0.1]]],
+  [62, -712, "x", [[-2.2, 0.48, 0.08], [0.6, 0.56, -0.12]]],
+  [45, -808, "x", [[-2.4, 0.5, 0.07], [0.1, 0.58, -0.09], [2.8, 0.46, 0.13]]],
+  // Combined mud + log crossing inside Highland Upper Mire & curve log on Hairpin 2
+  [-22, -856, "x", [[-1.7, 0.5, 0.11], [1.6, 0.56, -0.12]]],
+  [143, -592, "z", [[-1.4, 0.46, 0.15], [1.5, 0.52, -0.1]]],
+  // Main world Forest Loop & Timber Run log crossings
+  [roads(245)[0], 245, "z", [[-1.8, 0.46, 0.08], [1.7, 0.5, -0.09]]],
+  [-305, 118, "z", [[-2.0, 0.48, -0.07], [0.9, 0.52, 0.1]]],
+];
+for (const [cx, cz, axis, logs] of logCrossings) {
+  for (const [off, dia, skew] of logs) {
+    const lx = axis === "x" ? cx + off : cx;
+    const lz = axis === "z" ? cz + off : cz;
+    const ly = ground(lx, lz);
+    // Embed ~38% below ground so ~62% diameter (~0.26-0.36m) protrudes cleanly
+    const centerY = ly + dia * 0.12;
+    const ry = (axis === "x" ? Math.PI / 2 : 0) + skew;
+    part("wood", lx, centerY, lz, dia, dia, 5.8, true, 0, ry, Math.PI / 2, true);
+  }
+}

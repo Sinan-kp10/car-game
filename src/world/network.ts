@@ -289,28 +289,59 @@ trail(
   [300, 306, 23],
 );
 trail("Spine Ramp", "concrete", 3.3, 3, [278, 306, 23], [278, 206, 23]);
-// Surveyed straights and 24m-radius hairpins keep grades bounded.
+// Surveyed mountain switchbacks and rising 24m-radius hairpins with varied alpine grades.
 const highlandPoints: Vector3[] = [];
 let expeditionLength = 0;
-function survey(x: number, z: number) {
+let highlandY = 110;
+function survey(x: number, z: number, leg: number, inHairpin: boolean) {
   const prev = highlandPoints.at(-1);
-  if (prev) expeditionLength += Math.hypot(x - prev.x, z - prev.z);
-  highlandPoints.push(new Vector3(x, 110 + expeditionLength * 0.105, z));
+  if (prev) {
+    const ds = Math.hypot(x - prev.x, z - prev.z);
+    expeditionLength += ds;
+    // Progressive mountain ascent: gentle foothills, sustained steep climbs (up to ~24%),
+    // two short natural ridge dips, and rising hairpins (+3.5% boost).
+    const baseGrade =
+      leg < 2
+        ? 0.105 + leg * 0.018
+        : leg < 5
+          ? 0.138 + (leg - 2) * 0.014
+          : 0.158 + (leg - 5) * 0.01;
+    // Three distinct sustained steep technical climbs (Leg 3, post-water Leg 4, & Leg 7)
+    const steepBoost =
+      (leg === 3 ? Math.exp(-(((x - 10) / 55) ** 2)) * 0.075 : 0) +
+      (leg === 4 ? Math.exp(-(((x + 22) / 36) ** 2)) * 0.06 : 0) +
+      (leg === 7 ? Math.exp(-(((x - 12) / 52) ** 2)) * 0.068 : 0);
+    const undulation = inHairpin
+      ? 0.035
+      : Math.sin(expeditionLength * 0.017) * 0.028 +
+        steepBoost -
+        (leg === 2 ? Math.exp(-(((x + 48) / 28) ** 2)) * 0.165 : 0) -
+        (leg === 5 ? Math.exp(-(((x - 72) / 26) ** 2)) * 0.185 : 0);
+    const grade = clamp(baseGrade + undulation, -0.055, 0.24);
+    highlandY += ds * grade;
+  }
+  highlandPoints.push(new Vector3(x, highlandY, z));
 }
 for (let leg = 0; leg < 9; leg++) {
   const direction = leg % 2 === 0 ? 1 : -1;
   const z = -520 - leg * 48;
-  for (let j = leg ? 1 : 0; j <= 80; j++) survey(direction * (-120 + j * 3), z);
+  for (let j = leg ? 1 : 0; j <= 80; j++)
+    survey(direction * (-120 + j * 3), z, leg, false);
   if (leg < 8)
     for (let j = 1; j <= 24; j++) {
       const a = (j / 24) * Math.PI;
-      survey(direction * (120 + 24 * Math.sin(a)), z - 24 + 24 * Math.cos(a));
+      survey(
+        direction * (120 + 24 * Math.sin(a)),
+        z - 24 + 24 * Math.cos(a),
+        leg,
+        true,
+      );
     }
 }
 export const highlandSummit = {
   x: 170,
   z: -960,
-  y: highlandPoints.at(-1)!.y + 8,
+  y: highlandPoints.at(-1)!.y + 10,
 };
 trail(
   "Highland Approach",
@@ -321,7 +352,7 @@ trail(
   [-280, -410, 102],
   [-270, -470, 106],
   [-180, -520, 108],
-  [-120, -520, 110],
+  [-120, -520, highlandPoints[0].y],
 );
 trails.push({
   id: trails.length,
@@ -337,7 +368,7 @@ trail(
   4.5,
   1,
   [120, -904, highlandPoints.at(-1)!.y],
-  [155, -930, highlandSummit.y - 3],
+  [155, -930, highlandSummit.y - 4],
   [highlandSummit.x, highlandSummit.z, highlandSummit.y],
 );
 export const highlandTrail = trails.find((t) => t.name === "Highland Pass")!;

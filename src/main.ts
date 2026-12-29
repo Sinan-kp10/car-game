@@ -87,6 +87,16 @@ function input(canvas: HTMLCanvasElement) {
         return;
       e.preventDefault();
       canvas.focus({ preventScroll: true });
+      if (
+        !document.pointerLockElement &&
+        modal.hidden &&
+        !map?.open &&
+        document.getElementById("driving-controls-panel")?.hidden !== false
+      ) {
+        try {
+          Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+        } catch {}
+      }
       canvas.setPointerCapture(e.pointerId);
       pointer = e.pointerId;
       game.state.dragging = true;
@@ -190,8 +200,8 @@ let autoQuality = 2,
 let autoWeather = 0,
   weatherTimer = 45 + Math.random() * 45;
 const dayCycleSeconds = 15 * 60;
-const days = ["Auto", "Morning", "Noon", "Afternoon", "Evening", "Night"];
-const dayClocks = [9 / 24, 8 / 24, 12 / 24, 15 / 24, 18.5 / 24, 0];
+const days = ["Auto", "Morning", "Noon", "Night"];
+const dayClocks = [9 / 24, 6.85 / 24, 12.2 / 24, 0];
 let dayClock = dayClocks[0];
 function syncDay(dt = 0) {
   if (!game) return;
@@ -233,7 +243,8 @@ let hasPrefs = false;
 try {
   Object.assign(prefs, JSON.parse(localStorage.trailforge));
   if (prefs.quality > 3) prefs.quality = 3;
-  if (prefs.day < 0 || prefs.day > 5) prefs.day = 0;
+  if (prefs.day === 5) prefs.day = 3;
+  else if (prefs.day < 0 || prefs.day > 3) prefs.day = 0;
   hasPrefs = true;
 } catch {}
 let game: ReturnType<typeof view>,
@@ -811,6 +822,7 @@ window.addEventListener("blur", blur, { signal });
 window.addEventListener("focus", syncCursor, { signal });
 document.addEventListener("fullscreenchange", syncCursor, { signal });
 document.addEventListener("pointerlockchange", syncCursor, { signal });
+document.addEventListener("pointerlockerror", syncCursor, { signal });
 document.addEventListener(
   "visibilitychange",
   () => {

@@ -1,14 +1,16 @@
 import { texturedDetail } from "../rendering/surfaces";
-import { waterSurface } from "../rendering/water";
+import { waterSurface, type WaterEnv } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
 import { highlandSummit } from "./network.ts";
 import { structures } from "./structures.ts";
+import { buildPanorama } from "./panorama";
 
 import { populate } from "./obstacles.ts";
 import * as T from "three";
 
 import {
   pools,
+  mudBedAt,
   mountainRows,
   size,
   n,
@@ -41,13 +43,13 @@ export function landscape(
   terrain.onBeforeCompile = (s) => {
     s.uniforms.atlas = { value: earth };
     s.vertexShader =
-      "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point;\n" +
+      "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n point=position; track=rut;sandy=sand;",
+        "#include <begin_vertex>\n point=position; track=rut;sandy=sand; vWorldNorm=normalize(mat3(modelMatrix)*objectNormal);",
       );
     s.fragmentShader =
-      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point;\n" +
+      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.fragmentShader
         .replace(
           "#include <color_fragment>",
@@ -60,14 +62,22 @@ export function landscape(
  vec3 dirt=mix(texture2D(atlas,uv+vec2(0,.5)).rgb,texture2D(atlas,uv2+vec2(0,.5)).rgb,bMix*.45);
  vec3 moss=mix(texture2D(atlas,uv+.5).rgb,texture2D(atlas,uv2+.5).rgb,bMix*.4)*vec3(.58,.86,.49);
  vec3 mud=mix(texture2D(atlas,uv).rgb,texture2D(atlas,uv2).rgb,bMix*.35)*vec3(.74,.62,.52);
- vec3 rock=mix(texture2D(atlas,uv+vec2(.5,0)).rgb,texture2D(atlas,uv2+vec2(.5,0)).rgb,bMix*.45);
- float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74);
+ // World-space triplanar rock sampling prevents vertical stretching on steep mountain cliffs.
+ vec3 tw=pow(abs(vWorldNorm),vec3(4.));
+ tw/=max(tw.x+tw.y+tw.z,.0001);
+ vec2 uvx=.012+.476*abs(fract(point.zy*.095)*2.-1.);
+ vec2 uvz=.012+.476*abs(fract(point.xy*.095)*2.-1.);
+ vec3 rockY=mix(texture2D(atlas,uv+vec2(.5,0)).rgb,texture2D(atlas,uv2+vec2(.5,0)).rgb,bMix*.45);
+ vec3 rock=texture2D(atlas,uvx+vec2(.5,0)).rgb*tw.x+rockY*tw.y+texture2D(atlas,uvz+vec2(.5,0)).rgb*tw.z;
+ float cliffMask=smoothstep(.82,.48,abs(vWorldNorm.y));
+ float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74)*(1.-cliffMask*.85);
  dirt=mix(dirt,dirt*vec3(1.65,2.21,2.41),sandy);
  float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);
  dirt*=.68+.46*stripe;
  float mudRough=smoothstep(.25,.85,vColor.y);
  vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
- diffuseColor.rgb*=mix(base,rock,vColor.z)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
+ float rockAmt=clamp(max(vColor.z,cliffMask),0.,1.);
+ diffuseColor.rgb*=mix(base,rock,rockAmt)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
  diffuseColor.rgb*=mix(1.,.72+.28*sin(p.x*1.9+p.y*2.3),mudRough*.35);
  `,
         )
@@ -143,9 +153,9 @@ export function landscape(
             m = materials(x, z);
           cp.push(x, h, z);
           cc.push(
-            m.grass,
+            m.grass * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1),
             m.mud,
-            Math.max(m.stone, smooth(h, 85, 125) * (Z < 0 ? m.grass : 1)),
+            Math.max(m.stone, smooth(h, 210, 370) * 0.78 * (Z < 0 ? m.grass : 1)),
           );
           ct.push(m.d);
           if (i < 10 && j < 10) {
@@ -198,12 +208,12 @@ export function landscape(
               sand.push(m.sand);
               tracks.push(m.d);
               colors.push(
-                m.grass,
+                m.grass * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1),
                 m.mud,
                 Math.max(
                   m.stone,
-                  smooth(slope, 0.52, 1.04),
-                  smooth(h, 85, 125) * (Z < 0 ? m.grass : 1),
+                  smooth(slope, 0.36, 0.8),
+                  smooth(h, 210, 370) * 0.78 * (Z < 0 ? m.grass : 1),
                 ),
               );
             }
@@ -255,15 +265,85 @@ export function landscape(
       plank(s * 2.54, 1, i, 0.21, 3, 0.21, posts);
     plank(s * 2.54, 2.46, 0, 0.17, 0.12, 18);
   }
+  // Natural wooden timber arch spanning Highland Approach entrance (grounded per post).
+  {
+    const ax = -280,
+      az = -410,
+      span = 5.4;
+    const lx = ax - span,
+      rx = ax + span;
+    const yL = ground(lx, az),
+      yR = ground(rx, az);
+    const bot = Math.min(yL, yR) - 3.5;
+    const top = Math.max(yL, yR) + 5.1;
+    const postH = top - bot;
+    plank(lx, (bot + top) * 0.5, az, 0.42, postH, 0.42, posts);
+    plank(rx, (bot + top) * 0.5, az, 0.42, postH, 0.42, posts);
+    plank(ax, top + 0.25, az, span * 2 + 1.4, 0.52, 0.52, wood);
+    // Overhead plaque
+    plank(ax, top - 0.55, az, 6.2, 1.38, 0.22, posts);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#5c3f26";
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.strokeStyle = "#704d31";
+    for (let i = 0; i < 30; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * 9);
+      ctx.lineTo(1024, i * 9 + 3);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f3e6c2";
+    ctx.font = "bold 46px sans-serif";
+    ctx.fillText("WELCOME TO HIGHLAND PASS", 512, 108);
+    ctx.font = "28px sans-serif";
+    ctx.fillText("SUMMIT VIEWPOINT AHEAD", 512, 178);
+    const tex = new T.CanvasTexture(canvas);
+    tex.colorSpace = T.SRGBColorSpace;
+    const archLabel = new T.Mesh(
+      new T.PlaneGeometry(5.95, 1.24),
+      new T.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.86,
+        side: T.DoubleSide,
+      }),
+    );
+    archLabel.position.set(ax, top - 0.55, az + 0.12);
+    props.add(archLabel);
+    const backLabel = archLabel.clone();
+    backLabel.position.z = az - 0.12;
+    backLabel.rotation.y = Math.PI;
+    props.add(backLabel);
+  }
+  // Summit viewpoint identification & clean directional marker (zero driving instruction hints).
   for (const [x, z, title, subtitle] of [
-    [-286, -407, "WELCOME TO HIGHLAND PASS", "SUMMIT 3 km  /  KEEP LEFT"],
-    [-187, -526, "HIGHLAND PASS  >", "4WD HIGH  /  LOW RANGE IN MUD"],
-    [170, -972, "HIGHLAND VIEWPOINT", "PARK HERE  /  DESCEND IN LOW GEAR"],
+    [-187, -526, "HIGHLAND PASS  →", "SUMMIT TRAIL"],
+    [
+      highlandSummit.x,
+      highlandSummit.z - 12,
+      "HIGHLAND VIEWPOINT",
+      `ELEV. ${Math.round(highlandSummit.y)} m`,
+    ],
   ] as const) {
-    const y = ground(x, z);
+    const yL = ground(x - 2.4, z),
+      yR = ground(x + 2.4, z);
+    const bot = Math.min(yL, yR) - 2.4;
+    const boardY = Math.max(yL, yR) + 2.45;
+    const postTop = boardY + 0.72;
     for (const side of [-1, 1])
-      plank(x + side * 2.4, y + 1.5, z, 0.22, 3.3, 0.22, posts);
-    plank(x, y + 2.5, z, 5.5, 1.35, 0.2);
+      plank(
+        x + side * 2.4,
+        (bot + postTop) * 0.5,
+        z,
+        0.22,
+        postTop - bot,
+        0.22,
+        posts,
+      );
+    plank(x, boardY, z, 5.5, 1.35, 0.2);
     const canvas = document.createElement("canvas");
     canvas.width = 1024;
     canvas.height = 256;
@@ -293,7 +373,7 @@ export function landscape(
         side: T.DoubleSide,
       }),
     );
-    label.position.set(x, y + 2.5, z + 0.106);
+    label.position.set(x, boardY, z + 0.106);
     props.add(label);
   }
   const labelsCache = new Map<string, T.MeshStandardMaterial>();
@@ -594,97 +674,27 @@ export function landscape(
   for (const [x, z, h] of pools) {
     const pool = new T.Mesh(new T.RingGeometry(0, 1, 32, 8), waterMat);
     pool.rotation.x = -Math.PI / 2;
-    pool.scale.set(1.99, 2.92, 1);
+    pool.scale.set(2.35, 3.25, 1);
     pool.position.set(x, h, z);
-    waterFinish.depth(pool, 0.75);
+    // Muddy pools inside MudBeds carry heavy turbidity; rocky streams stay clearer.
+    waterFinish.depth(pool, mudBedAt(x, z) ? 0.82 : 0.28);
     scene.add(pool);
   }
-  // distant ridgelines
-  const mountains = new T.CylinderGeometry(1370, 1370, 1, 180, 5, true),
-    mp = mountains.attributes.position;
-  for (let i = 0; i < mp.count; i++) {
-    const a = Math.atan2(mp.getX(i), mp.getZ(i));
-    mp.setY(
-      i,
-      -490 +
-        (0.5 + mp.getY(i)) *
-          (690 + 85 * Math.sin(a * 9) + 32 * Math.cos(22 * a) + seed() * 29),
-    );
-  }
-  const shades = [];
-  for (let i = 0; i < mp.count; i++) {
-    const h = smooth(mp.getY(i), 24, 280);
-    shades.push(0.83 - 0.62 * h, 0.83 - 0.49 * h, 0.73 - 0.42 * h);
-  }
-  mountains.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
-  mountains.computeVertexNormals();
-  const peaks = new T.Mesh(
-    mountains,
-    new T.MeshBasicMaterial({
-      side: T.BackSide,
-      vertexColors: true,
-      fog: false,
-    }),
-  );
-  peaks.material.onBeforeCompile = (s) => {
-    s.uniforms.haze = { value: (scene.fog as T.FogExp2).color };
-    s.vertexShader =
-      "varying float ridge;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n ridge=position.y;",
-      );
-    s.fragmentShader =
-      "uniform vec3 haze;varying float ridge;\n" +
-      s.fragmentShader.replace(
-        "#include <opaque_fragment>",
-        "outgoingLight=mix(haze,outgoingLight,smoothstep(15.,225.,ridge)*.78);\n #include <opaque_fragment>",
-      );
-  };
-  scene.add(peaks);
-  // Fixed world-space mountain ranges: low-poly geometry, lit by the live sky and sun.
-  const distant = new T.Group();
-  for (let ring = 0; ring < 3; ring++) {
-    const geo = new T.PlaneGeometry(2200, 2200, 32, 32);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i),
-        z = pos.getZ(i);
-      pos.setY(
-        i,
-        70 +
-          210 *
-            Math.pow(
-              Math.abs(Math.sin(x / 211 + ring) * Math.cos(z / 273)),
-              1.5,
-            ) +
-          45 * Math.sin(x / 89 + z / 113),
-      );
-    }
-    geo.computeVertexNormals();
-    const mesh = new T.Mesh(
-      geo,
-      new T.MeshStandardMaterial({
-        color: [0x425b46, 0x52675c, 0x627a76][ring],
-        roughness: 1,
-      }),
-    );
-    mesh.position.set((ring - 1) * 1450, 0, highlandSummit.z - 1450);
-    mesh.receiveShadow = true;
-    distant.add(mesh);
-  }
-  scene.add(distant);
-  const valley = () => {};
+  // Western Ghats layered panorama + distant valley village (no hollow fog-wall cylinder!)
+  const panorama = buildPanorama(scene);
   const last = new V();
   let lastQ = -1,
     revision = -1;
-  return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
-    valley();
-    peaks.material.color.setScalar(1 - night * 0.986);
-    waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining);
-    peaks.position.set(p.x, p.y, p.z);
-    peaks.visible = (scene.fog as T.FogExp2).density < 0.012;
+  return (
+    p: T.Vector3,
+    q: number,
+    wet: number,
+    t: number,
+    night = 0,
+    waterEnv?: WaterEnv,
+  ) => {
+    panorama.update(night, p);
+    waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining, waterEnv);
     time.value = t;
     terrain.roughness = 0.94 - wet * 0.27;
     terrain.color.setScalar(1 - wet * 0.27);

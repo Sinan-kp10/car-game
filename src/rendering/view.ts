@@ -32,7 +32,7 @@ export function view(
   hdrEnv?: T.DataTexture,
 ) {
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(57, 1, 0.055, 1600),
+    camera = new T.PerspectiveCamera(57, 1, 0.08, 5200),
     { car, update, finish, driver, configure } = suv(vehicleModel);
   scene.add(car);
   configure(d);
@@ -117,7 +117,7 @@ export function view(
   scene.environment = envTex;
   scene.environmentIntensity = 0.88;
   const sky = new T.Mesh(
-    new T.SphereGeometry(1450, 36, 24),
+    new T.SphereGeometry(4600, 36, 24),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
@@ -140,8 +140,11 @@ export function view(
  vec3 horizon=mix(vec3(.78,.86,.93),vec3(.96,.83,.66),warm*.85);
  vec3 color=mix(horizon,zenith,pow(h,.46));
  float sDot=max(dot(n,normalize(sunDir)),0.);
- color+=vec3(1.,.90,.70)*pow(sDot,12.)*.28*(1.-cloud*.7);
- color+=vec3(1.,.96,.86)*pow(sDot,240.)*2.6*(1.-cloud*.85);
+ float sunDisc=smoothstep(.9991,.99965,sDot)*(1.-cloud*.88);
+ float mDot=max(dot(n,-normalize(sunDir)),0.);
+ float moonDisc=smoothstep(.9992,.9996,mDot)*dusk*(1.-cloud*.85);
+ color+=vec3(1.,.90,.70)*pow(sDot,14.)*.24*(1.-cloud*.72)*(1.-dusk*.9);
+ color+=vec3(1.,.97,.88)*sunDisc*2.4;
  vec2 cuv=n.xz/(h+.18)*1.5+vec2(time*.008,time*.003);
  float cMask=smoothstep(mix(.52,.22,cloud),mix(.82,.68,cloud),fbm(cuv))*smoothstep(0.,.14,h);
  vec3 cLight=mix(vec3(.96,.95,.92),vec3(.62,.66,.70),cloud*.75);
@@ -149,8 +152,11 @@ export function view(
  float cShade=fbm(cuv+vec2(.12,.08));
  color=mix(color,cLight*mix(.72,1.04,smoothstep(.2,.8,cMask-cShade+.5)),cMask*mix(.55,.92,cloud));
  color=mix(color,vec3(.50,.56,.62)-h*.18,cloud*.45);
- color=mix(color,vec3(.98,.38,.14),warm*pow(1.-h,4.5)*.62);
- gl_FragColor=vec4(mix(color,vec3(.009,.018,.048)*(1.-h*.78),dusk),1.);
+ color=mix(color,vec3(.98,.38,.14),warm*pow(1.-h,4.5)*.58);
+ vec3 nightSky=vec3(.012,.022,.055)*(1.-h*.72);
+ nightSky+=vec3(.58,.68,.88)*pow(mDot,28.)*.24*(1.-cloud*.72);
+ nightSky+=vec3(.92,.95,1.)*moonDisc*(.88+.12*fbm(n.xy*42.));
+ gl_FragColor=vec4(mix(color,nightSky,dusk),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  }`,
@@ -364,18 +370,15 @@ export function view(
       (targetNight - sky.material.uniforms.dusk.value) * blend);
     const warm = (sky.material.uniforms.warm.value +=
       (targetWarm - sky.material.uniforms.warm.value) * blend);
-    const passMist =
-      T.MathUtils.smoothstep(p.z, 395, 610) *
-      (1 - T.MathUtils.smoothstep(p.z, 1280, 1650));
     scene.environmentIntensity =
-      [0.9, 0.72, 0.58, 0.65][w] * (1 - night * 0.86);
+      [0.88, 0.72, 0.58, 0.65][w] * (1 - night * 0.72);
     renderer.toneMappingExposure +=
-      ([0.96, 1.0, 1.02, 0.99][w] * (1 + night * 0.08) -
+      ([0.92, 0.98, 1.0, 0.96][w] * (1 + night * 0.22) -
         renderer.toneMappingExposure) *
       blend;
     sunTone
-      .setHex(0xfff6e5)
-      .lerp(warmSun, warm * 0.65)
+      .setHex(0xfffaf0)
+      .lerp(warmSun, warm * 0.68)
       .lerp(moonSun, night);
     sun.color.lerp(sunTone, blend);
     d.raining +=
@@ -405,26 +408,26 @@ export function view(
         .lerp(evening, night),
       blend,
     );
-    fog.density +=
-      ([0.0068, 0.0052, 0.004][q] *
-        [1, 1.38, 1.95, 3.3][w] *
-        (1 -
-          (w === 3 ? 0.2 : 0.65) *
-            T.MathUtils.smoothstep(p.y, 150, 350) *
-            (1 - T.MathUtils.smoothstep(p.z, -480, -400))) *
-        (1 +
-          0.18 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) -
-          passMist *
-            (0.53 +
-              0.085 * Math.sin(p.y * 0.043) +
-              (q === 2 && w === 0 ? 0.24 : 0))) -
-        fog.density) *
-      blend;
-    const dayScale = Math.max(0.16, 1 - night * 0.9);
+    const fogBlend = 1 - Math.exp(-dt * 2.5);
+    const baseWeatherFog = [0.00072, 0.00125, 0.0022, 0.0072][w];
+    const summitClear =
+      w === 3
+        ? 0.08
+        : 0.56 *
+          T.MathUtils.smoothstep(p.y, 160, 440) *
+          (1 - T.MathUtils.smoothstep(p.z, -480, -400));
+    const targetFog = Math.max(
+      w === 3 ? 0.0052 : 0.00024,
+      baseWeatherFog *
+        (1 - summitClear) *
+        (1 + 0.14 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) + warm * 0.25),
+    );
+    fog.density += (targetFog - fog.density) * fogBlend;
+    const dayScale = Math.max(0.24, 1 - night * 0.8);
     sun.intensity +=
-      ([2.85, 0.92, 0.4, 0.56][w] * dayScale - sun.intensity) * blend;
+      ([2.95, 0.95, 0.44, 0.58][w] * dayScale - sun.intensity) * blend;
     skyLight.intensity +=
-      ([1.12, 1.24, 0.96, 1.38][w] * (1 - night * 0.74) - skyLight.intensity) *
+      ([1.08, 1.2, 0.96, 1.32][w] * (1 - night * 0.64) - skyLight.intensity) *
       blend;
     sun.position.set(p.x + lightOffX, p.y + lightOffY, p.z + lightOffZ);
     sun.target.position.copy(p);
@@ -578,7 +581,13 @@ export function view(
     }
     const lv = d.body.linvel();
     stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
-    land(p, q, d.wet, time, night);
+    land(p, q, d.wet, time, night, {
+      sunDir: sky.material.uniforms.sunDir.value,
+      sunColor: sun.color,
+      night,
+      cloud: sky.material.uniforms.cloud.value,
+      fogColor: fog.color,
+    });
     rockWet.value = d.wet;
     rocks.sync(p);
     mud.update(d, dt, d.wet);

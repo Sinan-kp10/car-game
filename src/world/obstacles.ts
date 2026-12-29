@@ -100,15 +100,18 @@ export function populate(
             y = ground(x, z);
           const approach = !north && z < -330 ? nearest(x, z) : undefined;
           clearApproach =
-            !!approach &&
-            approach.road.name === "Highland Approach" &&
-            approach.dist < approach.road.width + 2;
+            (!!approach &&
+              approach.road.name === "Highland Approach" &&
+              approach.dist < approach.road.width + 2.5) ||
+            Math.hypot(x - -280, z - -410) < 8;
           if (
             (z > 344 && Math.abs(x) < 10) ||
             pads.some(
               ([cx, cz, , w, l]) =>
                 Math.abs(cx - x) < w + 2 && Math.abs(cz - z) < l + 2,
             ) ||
+            // Keep the north cliff viewing cone directly ahead of Highland Viewpoint unobstructed.
+            (x > 95 && x < 265 && z < -962 && z > -1085) ||
             park(x, z, 2) ||
             mudAnnex(x, z, 3) ||
             rockAnnex(x, z, 3) ||
@@ -127,7 +130,16 @@ export function populate(
             const h = 8 + seed() * 14,
               i = seed() < 0.5 ? 0 : 1;
             for (let a = 0; a < 3; a++)
-              put(i, x, y - 0.25, z, h * 0.83, h, 1, angle + (a * Math.PI) / 3);
+              put(
+                i,
+                x,
+                y - (north ? 1.1 : 0.25),
+                z,
+                h * 0.83,
+                h,
+                1,
+                angle + (a * Math.PI) / 3,
+              );
             if (!clearApproach)
               items.push(
                 R.ColliderDesc.cylinder(h * 0.32, h * 0.017).setTranslation(
@@ -149,7 +161,7 @@ export function populate(
               : dist < width + 3.7
                 ? 0.11 + seed() * 0.45
                 : 0.3 + seed() ** 3 * 3;
-            put(4, x, y - h * 0.18, z, h * 1.24, h * 0.88, h, angle);
+            put(4, x, y - h * (north ? 0.34 : 0.18), z, h * 1.24, h * 0.88, h, angle);
             if (h > 0.17 && !clearApproach) {
               const rq = new T.Quaternion().setFromAxisAngle(
                 new T.Vector3(0, 1, 0),

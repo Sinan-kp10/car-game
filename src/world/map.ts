@@ -33,7 +33,20 @@ export function stream(x: number) {
 }
 export const pools = [
   [0, -568, nearest(0, -568)!.y + 0.02],
+  [25, -568, nearest(25, -568)!.y + 0.04],
+  [-12, -616, nearest(-12, -616)!.y + 0.06],
+  [-36, -616, nearest(-36, -616)!.y + 0.05],
   [68, -664, nearest(68, -664)!.y + 0.02],
+  [-58, -712, nearest(-58, -712)!.y + 0.05],
+  [64, -712, nearest(64, -712)!.y + 0.03],
+  [14, -760, nearest(14, -760)!.y + 0.05],
+  [42, -760, nearest(42, -760)!.y + 0.06],
+  [-88, -808, nearest(-88, -808)!.y + 0.02],
+  [-46, -856, nearest(-46, -856)!.y + 0.06],
+  [-98, 22, nearest(-98, 22)!.y + 0.05],
+  [-95, 36, nearest(-95, 36)!.y + 0.04],
+  [110, 26, nearest(110, 26)!.y + 0.05],
+  [110, -24, nearest(110, -24)!.y + 0.04],
   [-1.4, 292, 10.63],
   [-244, 176, 20.96],
   [-190, 213, 14.92],
@@ -58,9 +71,9 @@ export type MudBedDef = {
   climb?: number;
 };
 export const mudBeds: MudBedDef[] = [
-  { name: "Highland Fern Bog", x: -25, z: -616, w: 30, l: 7, depth: 0.32 },
-  { name: "Highland Saddle Mud", x: 35, z: -760, w: 24, l: 7, depth: 0.42 },
-  { name: "Highland Upper Mire", x: -50, z: -856, w: 20, l: 7, depth: 0.48 },
+  { name: "Highland Fern Bog", x: -25, z: -616, w: 56, l: 8.5, depth: 0.62 },
+  { name: "Highland Saddle Mud", x: 25, z: -760, w: 62, l: 8.5, depth: 0.68 },
+  { name: "Highland Upper Mire", x: -38, z: -856, w: 54, l: 8.5, depth: 0.72 },
   { name: "Mud Annex Trench", x: 340, z: 256, w: 11, l: 88, depth: 0.86 },
   {
     name: "Mud Annex Climb",
@@ -97,6 +110,24 @@ export function mudBedAt(x: number, z: number) {
   }
   return undefined;
 }
+// Technical narrow dual-plank & traditional railed ravine bridges (ditch sculpted beneath each span).
+export type TechnicalBridge = {
+  x: number;
+  z: number;
+  span: number;
+  depth: number;
+  axis: "x" | "z";
+  kind?: "dual" | "full";
+  width?: number;
+};
+export const technicalBridges: TechnicalBridge[] = [
+  { x: -48, z: -568, span: 9.6, depth: 1.9, axis: "x", kind: "dual" },
+  { x: 70, z: -616, span: 15.0, depth: 2.8, axis: "x", kind: "full", width: 3.6 },
+  { x: 18, z: -712, span: 10.4, depth: 2.1, axis: "x", kind: "dual" },
+  { x: -65, z: -760, span: 14.5, depth: 2.6, axis: "x", kind: "dual" },
+  { x: 55, z: -856, span: 9.6, depth: 2.2, axis: "x", kind: "dual" },
+  { x: 18, z: -904, span: 11.5, depth: 2.4, axis: "x", kind: "full", width: 2.9 },
+];
 export const mudZones = mudBeds.map((b) => ({
   name: b.name,
   x: b.x,
@@ -123,13 +154,14 @@ export const pads = [
 ];
 export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
   if (z < -448) {
-    const rise = clamp((-z - 500) / 480, 0, 1);
+    const rise = clamp((-z - 500) / 455, 0, 1);
+    const summitRise = Math.max(290, highlandSummit.y - 118);
     let h =
       108 +
-      rise * 290 +
-      24 * sin(x / 72) * sin(z / 93) +
-      10 * sin(x / 23 + z / 39) -
-      0.38 * max(0, abs(x) - 185);
+      rise * summitRise +
+      26 * sin(x / 72) * sin(z / 93) +
+      11 * sin(x / 23 + z / 39) -
+      0.52 * max(0, abs(x) - 168);
     const seam = 1 - smooth(-z, 448, 485);
     if (seam > 0) h += (surfaceGround(x, -448) - h) * seam;
     if (near) {
@@ -147,6 +179,15 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
       abs(z - highlandSummit.z) - 18,
     );
     h += (highlandSummit.y - h) * (1 - smooth(pad, 0, 12));
+    // Carve physical ditches/ravines beneath Highland Pass dual-plank technical bridges
+    for (const tb of technicalBridges) {
+      if (tb.axis !== "x") continue;
+      const dx = abs(x - tb.x) / (tb.span * 0.46);
+      const dz = abs(z - tb.z) / 5.2;
+      if (dx < 1 && dz < 1) {
+        h -= tb.depth * (1 - smooth(dx, 0.35, 1)) * (1 - smooth(dz, 0.55, 1));
+      }
+    }
     for (const [px, pz, py] of pools)
       if (pz < -448) {
         const r = Math.hypot((x - px) / 2.1, (z - pz) / 3.1);
