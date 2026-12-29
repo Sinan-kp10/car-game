@@ -13,3 +13,4 @@ generated-screenshots/
 .archive-check/
 .env.*
 !.env.example
+AGENTS.md

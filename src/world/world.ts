@@ -52,12 +52,16 @@ export function landscape(
  vec2 uv=.012+.476*abs(fract(p*.103)*2.-1.);
  vec3 dirt=texture2D(atlas,uv+vec2(0,.5)).rgb;
  vec3 moss=texture2D(atlas,uv+.5).rgb*vec3(.56,.91,.52);
- vec3 mud=texture2D(atlas,uv).rgb;
+ vec3 mud=texture2D(atlas,uv).rgb*vec3(.74,.62,.52);
  vec3 rock=texture2D(atlas,uv+vec2(.5,0)).rgb;
  float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74);
  dirt=mix(dirt,dirt*vec3(1.65,2.21,2.41),sandy);
- float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);\n dirt*=.68+.46*stripe;\n vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
+ float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);
+ dirt*=.68+.46*stripe;
+ float mudRough=smoothstep(.25,.85,vColor.y);
+ vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
  diffuseColor.rgb*=mix(base,rock,vColor.z)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
+ diffuseColor.rgb*=mix(1.,.72+.28*sin(p.x*1.9+p.y*2.3),mudRough*.35);
  `,
         )
         .replace(
@@ -229,6 +233,37 @@ export function landscape(
         props.add(sign);
       });
     }
+  // Mud Annex signs connecting east of Test Yard (x=326..370)
+  for (const [lx, lz, title] of [
+    [326, 296, "MUD ANNEX  →"],
+    [340, 305, "DEEP MUD TRENCH"],
+    [358, 305, "MUDDY CLIMB"],
+  ] as const) {
+    const sy = ground(lx, lz);
+    plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
+    let material = labelsCache.get(title);
+    if (!material) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 90;
+      const c = canvas.getContext("2d")!;
+      c.fillStyle = "#2b241c";
+      c.fillRect(0, 0, 512, 90);
+      c.fillStyle = "#c97a3d";
+      c.fillRect(7, 6, 14, 78);
+      c.fillStyle = "#ffedcd";
+      c.font = "bold 40px Arial";
+      c.textAlign = "center";
+      c.fillText(title, 264, 60);
+      const map = new T.CanvasTexture(canvas);
+      map.colorSpace = T.SRGBColorSpace;
+      material = new T.MeshStandardMaterial({ map });
+      labelsCache.set(title, material);
+    }
+    const sign = new T.Mesh(board, material);
+    sign.position.set(lx, sy + 2.16, lz + 0.11);
+    props.add(sign);
+  }
   }
   batch(props);
   scene.add(props);

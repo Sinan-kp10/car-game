@@ -87,10 +87,11 @@ export function puddleAt(x: number, z: number, wet: number) {
       0.35 * Math.sin(x * 1.73 + z * 0.93) +
       0.18 * Math.cos(z * 2.11 - x * 0.57)) /
     1.53;
-  return (
+  const permanent = T.MathUtils.smoothstep(basin, 0.58, 0.82) * 0.85;
+  const rain =
     T.MathUtils.smoothstep(basin, 0.32, 0.7) *
-    T.MathUtils.smoothstep(wet, 0.35, 0.95)
-  );
+    T.MathUtils.smoothstep(wet, 0.35, 0.95);
+  return Math.max(permanent, rain);
 }
 
 export function roadFinish() {
@@ -128,7 +129,9 @@ export function roadFinish() {
           `#include <color_fragment>
         vec2 roadUV=roadPoint.xz/3.;
         float basin=(sin(roadPoint.x*.73+sin(roadPoint.z*.19))*sin(roadPoint.z*.51+cos(roadPoint.x*.31))+.35*sin(roadPoint.x*1.73+roadPoint.z*.93)+.18*cos(roadPoint.z*2.11-roadPoint.x*.57))/1.53;
-        float puddle=smoothstep(.32,.7,basin)*smoothstep(.35,.95,wetness);
+        float permPuddle=smoothstep(.58,.82,basin)*.85;
+        float rainPuddle=smoothstep(.32,.7,basin)*smoothstep(.35,.95,wetness);
+        float puddle=max(permPuddle,rainPuddle);
         vec3 aggregate=texture2D(roadAlbedo,roadUV).rgb;
         float macro=.94+.06*sin(roadPoint.x*.17+cos(roadPoint.z*.13));
         diffuseColor.rgb*=mix(vec3(.72),aggregate*2.7,.68)*macro;

@@ -47,6 +47,8 @@ export function suv(model?: T.Object3D) {
   transform.scale(new T.Vector3(scale, scale, scale));
   transform.setPosition(0, -0.4 - 0.3945 * scale, 0.125 * scale);
   const driver = new T.Vector3(0.39, 1.48, -0.15).applyMatrix4(transform);
+  const tyreMats: { mat: T.MeshStandardMaterial; base: T.Color }[] = [];
+  const mudColor = new T.Color(0x4a2f1a);
   if (model) {
     model.updateMatrixWorld(true);
     const originals: T.Mesh[] = [];
@@ -78,6 +80,7 @@ export function suv(model?: T.Object3D) {
         material = material.clone();
         material.metalness = 0;
         material.roughness = 0.93;
+        tyreMats.push({ mat: material, base: material.color.clone() });
       }
       if (material.name === "shadow") continue;
       const geometry = source.geometry
@@ -247,6 +250,8 @@ export function suv(model?: T.Object3D) {
         );
       });
       steering.quaternion.setFromAxisAngle(steeringAxis, d.steer * 5);
+      for (const { mat, base } of tyreMats)
+        mat.color.copy(base).lerp(mudColor, d.mudCoat * 0.65);
       for (const beam of beams) beam.intensity = d.lights ? 150 : 0;
       reverse.intensity = d.gear < 0 ? 25 : 0;
       for (const lamp of lamps) {

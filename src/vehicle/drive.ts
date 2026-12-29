@@ -7,6 +7,7 @@ import {
   surface,
   clamp,
   ground,
+  mudBedAt,
   bridge,
   n,
   size,
@@ -15,7 +16,7 @@ import {
 } from "../world/map.ts";
 export const dt = 1 / 120,
   radius = 0.483,
-  ratios = [-5.1, 0, 5.4, 3.25, 2.15, 1.55, 1.15, 0.88];
+  ratios = [-4.8, 0, 5.0, 3.05, 2.05, 1.45, 1.08, 0.85];
 export const manualGears = 5;
 export const forwardGears = ratios.length - 2;
 export const maxRpm = 6200,
@@ -26,8 +27,8 @@ const mass = 2080,
   damping = 3700;
 const grip = {
   asphalt: 0.92,
-  deep: 0.46,
-  clay: 0.61,
+  deep: 0.42,
+  clay: 0.54,
   gravel: 0.812,
   sand: 0.68,
   concrete: 0.94,
@@ -40,8 +41,8 @@ const grip = {
 };
 const drag = {
   asphalt: 0.014,
-  deep: 0.196,
-  clay: 0.135,
+  deep: 0.2,
+  clay: 0.14,
   gravel: 0.054,
   sand: 0.107,
   concrete: 0.016,
@@ -68,6 +69,7 @@ export class Drive {
     spin: 0,
     previousSpin: 0,
     slip: 0,
+    sink: 0,
     contact: false,
     load: 0,
     kind: "dirt" as keyof typeof grip,
@@ -86,6 +88,8 @@ export class Drive {
   parking = false;
   braking = false;
   wet = 0;
+  raining = 0;
+  mudCoat = 0;
   steer = 0;
   throttle = 0;
   speed = 0;
@@ -93,6 +97,7 @@ export class Drive {
   shift = 0;
   impact = 0;
   safe = spawn;
+  rutAt?: (x: number, z: number) => number;
   private recovery = new Recovery();
   private scratch = {
     vel: new V(),
@@ -192,6 +197,9 @@ export class Drive {
     this.clutch = 1;
     this.selector.setGear(1, true);
     this.rpm = 850;
+    this.raining = 0;
+    this.mudCoat = 0;
+    for (const t of this.wheels) t.sink = 0;
     this.syncObstacles();
     this.world.step();
     this.body.setLinvel(new V(), true);
@@ -235,7 +243,7 @@ export class Drive {
     if (
       this.manual &&
       next !== 0 &&
-      (Math.abs(this.speed * ratios[next + 1] * 5.9 * (this.low ? 2.72 : 1)) *
+      (Math.abs(this.speed * ratios[next + 1] * 5.4 * (this.low ? 3.1 : 1)) *
         9.55) /
         radius >
         torqueCutoff
@@ -267,11 +275,19 @@ export class Drive {
     const W = k.has(controls.accelerate),
       S = k.has(controls.brake);
     this.shift = Math.max(0, this.shift - dt);
+    const maxWheelSlip = this.wheels.reduce((m, t) => Math.max(m, t.slip), 0);
+    const inDeepMud = this.wheels.some((t) => t.sink > 0.15);
     if (!this.manual && !this.shift) {
       if (S && !W && speed < 0.38) this.change(-1);
       else if (W && speed > -0.38 && this.gear < 1) this.change(1);
-      else if (this.gear > 0 && this.rpm > 5050) this.change(this.gear + 1);
-      else if (this.gear > 1 && this.rpm < 1950) this.change(this.gear - 1);
+      else if (
+        this.gear > 0 &&
+        this.rpm > 5050 &&
+        maxWheelSlip < 0.2 &&
+        !inDeepMud
+      )
+        this.change(this.gear + 1);
+      else if (this.gear > 1 && this.rpm < 2050) this.change(this.gear - 1);
     }
     this.braking = this.manual
       ? S
@@ -290,7 +306,7 @@ export class Drive {
     );
     const ratio = this.selecting
       ? 0
-      : ratios[this.gear + 1] * 5.9 * (this.low ? 2.72 : 1);
+      : ratios[this.gear + 1] * 5.4 * (this.low ? 3.1 : 1);
     this.clutch = this.selecting ? 0 : Math.min(1, this.clutch + dt / 0.18);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
@@ -298,7 +314,7 @@ export class Drive {
       (clamp(
         ratio
           ? (Math.abs(speed * ratio) * 9.55) / radius +
-              this.throttle * (600 + slip * 1700)
+              this.throttle * (180 + slip * 2200)
           : 850 + this.throttle * 5250,
         850,
         maxRpm,
@@ -306,8 +322,9 @@ export class Drive {
         this.rpm) *
       dt *
       10;
+    const rpmNorm = (this.rpm - 3600) / 2750;
     const torque =
-      (405 - 0.000013 * (this.rpm - 3200) ** 2) *
+      clamp(345 * (1 - 0.8 * rpmNorm * rpmNorm), 75, 345) *
       this.throttle *
       clamp((torqueCutoff - this.rpm) / 700, 0, 1);
     const power =
@@ -326,7 +343,7 @@ export class Drive {
       Object.assign(this.ray.dir, down);
       const hit = w.castRayAndGetNormal(
         this.ray,
-        1.36,
+        2.25,
         true,
         undefined,
         undefined,
@@ -337,12 +354,12 @@ export class Drive {
       t.load = 0;
       if (!hit) {
         t.travel = 0.64;
+        t.sink = Math.max(0, t.sink - dt * 2);
         t.spin -= (dt * speed) / radius;
         t.slip = 0;
         continue;
       }
       const length = hit.timeOfImpact - 0.23 - radius;
-      t.travel = clamp(length, 0.16, 0.64);
       const pt = t.point.copy(origin).addScaledVector(up, -hit.timeOfImpact);
       normal.copy(hit.normal);
       t.normal.copy(normal);
@@ -350,6 +367,28 @@ export class Drive {
         t.contact = false;
         continue;
       }
+      const bedHit = mudBedAt(pt.x, pt.z);
+      const mudThickness = bedHit ? bedHit.depth : 0;
+      const type = (t.kind = surface(pt.x, pt.z, pt.y));
+      const existingRut = bedHit && this.rutAt ? this.rutAt(pt.x, pt.z) : 0;
+      const targetSink = bedHit
+        ? clamp(
+            Math.max(existingRut, mudThickness * (0.85 + t.slip * 0.14)),
+            0.08,
+            Math.max(0.08, mudThickness - 0.04),
+          )
+        : type === "deep"
+          ? 0.22 + t.slip * 0.08
+          : type === "mud"
+            ? 0.09 + t.slip * 0.04
+            : type === "clay"
+              ? 0.06
+              : 0;
+      t.sink += (targetSink - t.sink) * dt * (targetSink > t.sink ? 2.4 : 4.5);
+      // Under MudBeds, Rapier ground() sits at the compacted sub-base (-mudThickness).
+      // effectiveLength places both physics spring support and visual wheel travel inside the mud bed.
+      const effectiveLength = length - mudThickness + t.sink;
+      t.travel = clamp(effectiveLength, 0.16, 0.64);
       f.copy(front)
         .applyAxisAngle(up, t.z < 0 ? this.steer : 0)
         .projectOnPlane(normal)
@@ -358,10 +397,10 @@ export class Drive {
       local.copy(b.velocityAtPoint(pt));
       const vertical = local.dot(normal);
       const load = (t.load = clamp(
-        (0.55 - length) * spring +
+        (0.55 - effectiveLength) * spring +
           // Progressive bump stop; digressive compression prevents sharp impacts
           // from producing a single excessive impulse. Rebound controls oscillation.
-          Math.max(0, 0.25 - length) ** 2 * 260000 -
+          Math.max(0, 0.25 - effectiveLength) ** 2 * 260000 -
           (vertical < 0
             ? damping / (1 + Math.abs(vertical) * 0.16)
             : damping * 1.42) *
@@ -369,25 +408,48 @@ export class Drive {
         0,
         22500,
       ));
-      const type = (t.kind = surface(pt.x, pt.z, pt.y));
+      const wetGrip =
+        type === "asphalt"
+          ? 0.4
+          : type === "rock"
+            ? 0.48
+            : type === "dirt" || type === "mud" || type === "clay"
+              ? 0.34
+              : 0.23;
       const limit =
         load *
         grip[type] *
-        (1 -
-          this.wet *
-            (type === "asphalt" ? 0.4 : type === "rock" ? 0.48 : 0.23));
+        (1 - this.wet * wetGrip) *
+        (1 - t.sink * 0.45);
       const longitudinal = local.dot(f),
         lateral = local.dot(side);
       const locked = t.z > 0 && this.parking;
       const drive = powered(t.z, this.four) ? power : 0;
+      const waterDepth =
+        type === "water" ? clamp(0.25 - Math.min(0, pt.y), 0.15, 1.2) : 0;
+      const wetDrag =
+        type === "water"
+          ? 1 + waterDepth * 2.8
+          : type === "dirt" ||
+              type === "mud" ||
+              type === "clay" ||
+              type === "deep"
+            ? 1 + this.wet * 0.65
+            : 1 + this.wet * 0.15;
       const resistance =
-        load * drag[type] +
+        load * drag[type] * wetDrag * (1 + t.sink * 2.2) +
         (ratio ? Math.abs(ratio) * 28 * (1 - this.throttle) : 0);
-      let fx = drive - clamp(longitudinal * 8500, -resistance, resistance);
+      const resistForce =
+        clamp(longitudinal * 2200, -resistance, resistance) +
+        longitudinal * waterDepth * 900 +
+        longitudinal * t.sink * 1400;
+      const effectiveLimit =
+        limit * (1 - 0.38 * Math.max(0, t.slip - (this.low ? 0.45 : 0.15)));
+      let fx = drive;
       if (this.braking || locked) fx = -longitudinal * 14500;
       let fy = -lateral * (locked ? 1800 : 12500);
-      const scale = Math.min(1, limit / (Math.hypot(fx, fy) + 0.001));
-      t.slip = (1 - scale) * Math.min(1, Math.abs(drive) / 3000);
+      const scale = Math.min(1, effectiveLimit / (Math.hypot(fx, fy) + 0.001));
+      t.slip = (1 - scale) * Math.min(1, Math.abs(drive) / 2400);
       const tractionSlip =
         Math.min(
           1,
@@ -402,7 +464,7 @@ export class Drive {
       impulse
         .copy(normal)
         .multiplyScalar(load)
-        .addScaledVector(f, fx * scale)
+        .addScaledVector(f, fx * scale - resistForce)
         .addScaledVector(side, fy * scale);
       b.applyImpulseAtPoint(impulse.multiplyScalar(dt), pt, true);
     }
@@ -434,6 +496,29 @@ export class Drive {
     q.copy(b.rotation());
     this.impact = Math.max(this.impact, vel.distanceTo(b.linvel()));
     this.duration += dt;
+    let avgSink = 0;
+    for (const w of this.wheels) avgSink += w.sink;
+    avgSink *= 0.25;
+    if (avgSink > 0.42) {
+      b.applyImpulse(
+        impulse.copy(vel).multiplyScalar(-dt * (avgSink - 0.42) * 3600),
+        true,
+      );
+    }
+    const inMud = this.wheels.some(
+      (w) =>
+        w.contact &&
+        (w.kind === "deep" || w.kind === "mud" || w.kind === "clay"),
+    );
+    const inWater = this.wheels.some((w) => w.contact && w.kind === "water");
+    if (
+      inMud &&
+      (Math.abs(speed) > 0.3 || this.wheels.some((w) => w.slip > 0.1))
+    )
+      this.mudCoat = Math.min(1, this.mudCoat + dt * 0.18);
+    else if (inWater) this.mudCoat = Math.max(0, this.mudCoat - dt * 0.35);
+    else if (this.wet > 0.5 && Math.abs(speed) > 2)
+      this.mudCoat = Math.max(0, this.mudCoat - dt * 0.04);
     this.distance += Math.hypot(this.prev.x - p.x, this.prev.z - p.z);
     this.recovery.sample(this, dt, up.y, front);
     if (

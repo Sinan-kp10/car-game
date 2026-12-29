@@ -57,7 +57,10 @@ const groups: [string, Icon, [string, Action[] | string][]][] = [
 ];
 export const controlsMarkup = () =>
   `<div class="control-groups">${groups.map(([name, glyph, rows]) => `<section><h3>${icon(glyph)}${name}</h3>${rows.map(([text, actions]) => `<div class="control-row"><span>${text}</span><span>${typeof actions === "string" ? `<kbd>${actions}</kbd>` : actions.map(cap).join(" ")}</span></div>`).join("")}</section>`).join("")}</div>`;
-export function createDrivingControls(root: HTMLElement) {
+export function createDrivingControls(
+  root: HTMLElement,
+  onToggle?: (open: boolean) => void,
+) {
   const panelButton =
     root.querySelector<HTMLButtonElement>("#controls-button")!;
   const panel = document.createElement("section");
@@ -72,6 +75,7 @@ export function createDrivingControls(root: HTMLElement) {
   function toggle() {
     panel.hidden = !panel.hidden;
     panelButton.setAttribute("aria-expanded", String(!panel.hidden));
+    onToggle?.(!panel.hidden);
   }
   panelButton.onclick = toggle;
   panel.querySelector("button")!.onclick = toggle;
