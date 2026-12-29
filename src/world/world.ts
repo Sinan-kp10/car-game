@@ -1,13 +1,17 @@
 import { texturedDetail } from "../rendering/surfaces";
-import { waterSurface } from "../rendering/water";
+import { waterSurface, type WaterEnv } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
+import { highlandSummit } from "./network.ts";
 import { structures } from "./structures.ts";
+import { buildPanorama } from "./panorama";
 
 import { populate } from "./obstacles.ts";
 import * as T from "three";
 
 import {
   pools,
+  mudBedAt,
+  mountainRows,
   size,
   n,
   step,
@@ -28,6 +32,8 @@ export function landscape(
   plants: T.Texture,
   record: (lists: T.Matrix4[][]) => void,
   stream: WorldStream,
+  rockGeo?: T.BufferGeometry,
+  rockMat?: T.Material,
 ) {
   earth.colorSpace = plants.colorSpace = T.SRGBColorSpace;
   const terrain = new T.MeshStandardMaterial({
@@ -37,30 +43,41 @@ export function landscape(
   terrain.onBeforeCompile = (s) => {
     s.uniforms.atlas = { value: earth };
     s.vertexShader =
-      "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point;\n" +
+      "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n point=position; track=rut;sandy=sand;",
+        "#include <begin_vertex>\n point=position; track=rut;sandy=sand; vWorldNorm=normalize(mat3(modelMatrix)*objectNormal);",
       );
     s.fragmentShader =
-      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point;\n" +
+      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.fragmentShader
         .replace(
           "#include <color_fragment>",
           `
  vec2 p=point.xz+point.y*vec2(.19,.31);
  vec2 uv=.012+.476*abs(fract(p*.103)*2.-1.);
- vec3 dirt=texture2D(atlas,uv+vec2(0,.5)).rgb;
- vec3 moss=texture2D(atlas,uv+.5).rgb*vec3(.56,.91,.52);
- vec3 mud=texture2D(atlas,uv).rgb*vec3(.74,.62,.52);
- vec3 rock=texture2D(atlas,uv+vec2(.5,0)).rgb;
- float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74);
+ vec2 pr=mat2(.8,-.6,.6,.8)*p*.047+vec2(17.3,9.1);
+ vec2 uv2=.012+.476*abs(fract(pr)*2.-1.);
+ float bMix=.5+.5*sin(p.x*.052+cos(p.y*.061)*1.4);
+ vec3 dirt=mix(texture2D(atlas,uv+vec2(0,.5)).rgb,texture2D(atlas,uv2+vec2(0,.5)).rgb,bMix*.45);
+ vec3 moss=mix(texture2D(atlas,uv+.5).rgb,texture2D(atlas,uv2+.5).rgb,bMix*.4)*vec3(.58,.86,.49);
+ vec3 mud=mix(texture2D(atlas,uv).rgb,texture2D(atlas,uv2).rgb,bMix*.35)*vec3(.74,.62,.52);
+ // World-space triplanar rock sampling prevents vertical stretching on steep mountain cliffs.
+ vec3 tw=pow(abs(vWorldNorm),vec3(4.));
+ tw/=max(tw.x+tw.y+tw.z,.0001);
+ vec2 uvx=.012+.476*abs(fract(point.zy*.095)*2.-1.);
+ vec2 uvz=.012+.476*abs(fract(point.xy*.095)*2.-1.);
+ vec3 rockY=mix(texture2D(atlas,uv+vec2(.5,0)).rgb,texture2D(atlas,uv2+vec2(.5,0)).rgb,bMix*.45);
+ vec3 rock=texture2D(atlas,uvx+vec2(.5,0)).rgb*tw.x+rockY*tw.y+texture2D(atlas,uvz+vec2(.5,0)).rgb*tw.z;
+ float cliffMask=smoothstep(.82,.48,abs(vWorldNorm.y));
+ float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74)*(1.-cliffMask*.85);
  dirt=mix(dirt,dirt*vec3(1.65,2.21,2.41),sandy);
  float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);
  dirt*=.68+.46*stripe;
  float mudRough=smoothstep(.25,.85,vColor.y);
  vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
- diffuseColor.rgb*=mix(base,rock,vColor.z)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
+ float rockAmt=clamp(max(vColor.z,cliffMask),0.,1.);
+ diffuseColor.rgb*=mix(base,rock,rockAmt)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
  diffuseColor.rgb*=mix(1.,.72+.28*sin(p.x*1.9+p.y*2.3),mudRough*.35);
  `,
         )
@@ -75,6 +92,16 @@ export function landscape(
   };
   texturedDetail(terrain, "forest_ground_04", 0.65, 3.2);
   const chunks: T.Mesh[] = [];
+  const overview: { id: number; detail?: T.Mesh }[] = [];
+  const tileCount = (n / 40) * ((n + mountainRows) / 40);
+  const farTerrain = new T.BatchedMesh(
+    tileCount,
+    tileCount * 121,
+    tileCount * 600,
+    terrain,
+  );
+  farTerrain.receiveShadow = true;
+  scene.add(farTerrain);
   const B = 40;
   const ids = [1, 2, 4].map((stride) => {
     const a = [];
@@ -107,7 +134,51 @@ export function landscape(
     return new T.Uint16BufferAttribute(a, 1);
   });
   for (let X = 0; X < n; X += B)
-    for (let Z = 0; Z < n; Z += B) {
+    for (let Z = -mountainRows; Z < n; Z += B) {
+      const sample = (i: number, j: number) =>
+        Z < 0
+          ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
+          : d.heights[i * (n + 1) + j];
+      // Permanent coarse coverage prevents empty valleys beyond the detailed stream.
+      const coarse = new T.BufferGeometry(),
+        cp: number[] = [],
+        cc: number[] = [],
+        ci: number[] = [],
+        ct: number[] = [];
+      for (let i = 0; i <= 10; i++)
+        for (let j = 0; j <= 10; j++) {
+          const x = (X + i * 4) * step - size / 2,
+            z = (Z + j * 4) * step - size / 2;
+          const h = sample(X + i * 4, Z + j * 4),
+            m = materials(x, z);
+          cp.push(x, h, z);
+          cc.push(
+            m.grass * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1),
+            m.mud,
+            Math.max(m.stone, smooth(h, 210, 370) * 0.78 * (Z < 0 ? m.grass : 1)),
+          );
+          ct.push(m.d);
+          if (i < 10 && j < 10) {
+            const k = i * 11 + j;
+            ci.push(k, k + 1, k + 11, k + 1, k + 12, k + 11);
+          }
+        }
+      coarse.setAttribute("position", new T.Float32BufferAttribute(cp, 3));
+      coarse.setAttribute("color", new T.Float32BufferAttribute(cc, 3));
+      coarse.setAttribute("rut", new T.Float32BufferAttribute(ct, 1));
+      coarse.setAttribute(
+        "sand",
+        new T.Float32BufferAttribute(new Float32Array(ct.length), 1),
+      );
+      coarse.setIndex(ci);
+      coarse.computeVertexNormals();
+      coarse.computeBoundingSphere();
+      const distantTile = {
+        id: farTerrain.addInstance(farTerrain.addGeometry(coarse)),
+        detail: undefined as T.Mesh | undefined,
+      };
+      coarse.dispose();
+      overview.push(distantTile);
       stream.add(
         (X + B / 2) * step - size / 2,
         (Z + B / 2) * step - size / 2,
@@ -117,31 +188,32 @@ export function landscape(
             colors = [],
             sand = [],
             tracks = [];
+          const height = (i: number, j: number) =>
+            Z < 0
+              ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
+              : d.heights[i * (n + 1) + j];
           for (let i = 0; i <= B; i++)
             for (let j = 0; j <= B; j++) {
               const x = (X + i) * step - size / 2,
                 z = (Z + j) * step - size / 2,
-                h = d.heights[(X + i) * (n + 1) + Z + j];
+                h = height(X + i, Z + j);
               pos.push(x, h, z);
               const m = materials(x, z),
-                offset = (X + i) * (n + 1) + Z + j,
                 slope =
                   Math.hypot(
-                    d.heights[offset + (X + i < n ? n + 1 : -n - 1)] - h,
-                    d.heights[offset + (Z + j < n ? 1 : -1)] - h,
+                    height(X + i + (X + i < n ? 1 : -1), Z + j) - h,
+                    height(X + i, Z + j + (Z + j < (Z < 0 ? 0 : n) ? 1 : -1)) -
+                      h,
                   ) / step;
               sand.push(m.sand);
               tracks.push(m.d);
               colors.push(
-                m.grass,
-                Math.max(
-                  m.mud,
-                  0.21 * (1 - smooth(Math.abs(m.d - 1), 0.1, 0.89)),
-                ),
+                m.grass * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1),
+                m.mud,
                 Math.max(
                   m.stone,
-                  smooth(slope, 0.52, 1.04),
-                  smooth(h, 85, 125),
+                  smooth(slope, 0.36, 0.8),
+                  smooth(h, 210, 370) * 0.78 * (Z < 0 ? m.grass : 1),
                 ),
               );
             }
@@ -156,6 +228,7 @@ export function landscape(
           mesh.receiveShadow = true;
           scene.add(mesh);
           chunks.push(mesh);
+          distantTile.detail = mesh;
         },
       );
     }
@@ -191,6 +264,117 @@ export function landscape(
     for (let i = -8; i <= 8; i += 2)
       plank(s * 2.54, 1, i, 0.21, 3, 0.21, posts);
     plank(s * 2.54, 2.46, 0, 0.17, 0.12, 18);
+  }
+  // Natural wooden timber arch spanning Highland Approach entrance (grounded per post).
+  {
+    const ax = -280,
+      az = -410,
+      span = 5.4;
+    const lx = ax - span,
+      rx = ax + span;
+    const yL = ground(lx, az),
+      yR = ground(rx, az);
+    const bot = Math.min(yL, yR) - 3.5;
+    const top = Math.max(yL, yR) + 5.1;
+    const postH = top - bot;
+    plank(lx, (bot + top) * 0.5, az, 0.42, postH, 0.42, posts);
+    plank(rx, (bot + top) * 0.5, az, 0.42, postH, 0.42, posts);
+    plank(ax, top + 0.25, az, span * 2 + 1.4, 0.52, 0.52, wood);
+    // Overhead plaque
+    plank(ax, top - 0.55, az, 6.2, 1.38, 0.22, posts);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#5c3f26";
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.strokeStyle = "#704d31";
+    for (let i = 0; i < 30; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * 9);
+      ctx.lineTo(1024, i * 9 + 3);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f3e6c2";
+    ctx.font = "bold 46px sans-serif";
+    ctx.fillText("WELCOME TO HIGHLAND PASS", 512, 108);
+    ctx.font = "28px sans-serif";
+    ctx.fillText("SUMMIT VIEWPOINT AHEAD", 512, 178);
+    const tex = new T.CanvasTexture(canvas);
+    tex.colorSpace = T.SRGBColorSpace;
+    const archLabel = new T.Mesh(
+      new T.PlaneGeometry(5.95, 1.24),
+      new T.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.86,
+        side: T.DoubleSide,
+      }),
+    );
+    archLabel.position.set(ax, top - 0.55, az + 0.12);
+    props.add(archLabel);
+    const backLabel = archLabel.clone();
+    backLabel.position.z = az - 0.12;
+    backLabel.rotation.y = Math.PI;
+    props.add(backLabel);
+  }
+  // Summit viewpoint identification & clean directional marker (zero driving instruction hints).
+  for (const [x, z, title, subtitle] of [
+    [-187, -526, "HIGHLAND PASS  →", "SUMMIT TRAIL"],
+    [
+      highlandSummit.x,
+      highlandSummit.z - 12,
+      "HIGHLAND VIEWPOINT",
+      `ELEV. ${Math.round(highlandSummit.y)} m`,
+    ],
+  ] as const) {
+    const yL = ground(x - 2.4, z),
+      yR = ground(x + 2.4, z);
+    const bot = Math.min(yL, yR) - 2.4;
+    const boardY = Math.max(yL, yR) + 2.45;
+    const postTop = boardY + 0.72;
+    for (const side of [-1, 1])
+      plank(
+        x + side * 2.4,
+        (bot + postTop) * 0.5,
+        z,
+        0.22,
+        postTop - bot,
+        0.22,
+        posts,
+      );
+    plank(x, boardY, z, 5.5, 1.35, 0.2);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#65462c";
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.strokeStyle = "#765137";
+    for (let i = 0; i < 30; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * 9);
+      ctx.lineTo(1024, i * 9 + 3);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f1e3bc";
+    ctx.font = "bold 46px sans-serif";
+    ctx.fillText(title, 512, 104);
+    ctx.font = "28px sans-serif";
+    ctx.fillText(subtitle, 512, 177);
+    const tex = new T.CanvasTexture(canvas);
+    tex.colorSpace = T.SRGBColorSpace;
+    const label = new T.Mesh(
+      new T.PlaneGeometry(5.3, 1.23),
+      new T.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.85,
+        side: T.DoubleSide,
+      }),
+    );
+    label.position.set(x, boardY, z + 0.106);
+    props.add(label);
   }
   const labelsCache = new Map<string, T.MeshStandardMaterial>();
   const board = new T.BoxGeometry(2.46, 0.43, 0.102);
@@ -233,37 +417,70 @@ export function landscape(
         props.add(sign);
       });
     }
-  // Mud Annex signs connecting east of Test Yard (x=326..370)
-  for (const [lx, lz, title] of [
-    [326, 296, "MUD ANNEX  →"],
-    [340, 305, "DEEP MUD TRENCH"],
-    [358, 305, "MUDDY CLIMB"],
-  ] as const) {
-    const sy = ground(lx, lz);
-    plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
-    let material = labelsCache.get(title);
-    if (!material) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 90;
-      const c = canvas.getContext("2d")!;
-      c.fillStyle = "#2b241c";
-      c.fillRect(0, 0, 512, 90);
-      c.fillStyle = "#c97a3d";
-      c.fillRect(7, 6, 14, 78);
-      c.fillStyle = "#ffedcd";
-      c.font = "bold 40px Arial";
-      c.textAlign = "center";
-      c.fillText(title, 264, 60);
-      const map = new T.CanvasTexture(canvas);
-      map.colorSpace = T.SRGBColorSpace;
-      material = new T.MeshStandardMaterial({ map });
-      labelsCache.set(title, material);
+    // Mud Annex signs connecting east of Test Yard (x=326..370)
+    for (const [lx, lz, title] of [
+      [326, 296, "MUD ANNEX  →"],
+      [340, 305, "DEEP MUD TRENCH"],
+      [358, 305, "MUDDY CLIMB"],
+    ] as const) {
+      const sy = ground(lx, lz);
+      plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
+      let material = labelsCache.get(title);
+      if (!material) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 90;
+        const c = canvas.getContext("2d")!;
+        c.fillStyle = "#2b241c";
+        c.fillRect(0, 0, 512, 90);
+        c.fillStyle = "#c97a3d";
+        c.fillRect(7, 6, 14, 78);
+        c.fillStyle = "#ffedcd";
+        c.font = "bold 40px Arial";
+        c.textAlign = "center";
+        c.fillText(title, 264, 60);
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        material = new T.MeshStandardMaterial({ map });
+        labelsCache.set(title, material);
+      }
+      const sign = new T.Mesh(board, material);
+      sign.position.set(lx, sy + 2.16, lz + 0.11);
+      props.add(sign);
     }
-    const sign = new T.Mesh(board, material);
-    sign.position.set(lx, sy + 2.16, lz + 0.11);
-    props.add(sign);
-  }
+    // Rock Crawling Annex signs west of Test Yard (x=156..236, z=204..298)
+    for (const [lx, lz, title] of [
+      [241, 256, "←  ROCK ANNEX"],
+      [224, 293, "A: EASY ROCKS"],
+      [209, 293, "B: DENSE ROUGH TRAIL"],
+      [193, 293, "C: BOULDER CLIMB"],
+      [176, 293, "D: ARTICULATION BUMPS"],
+    ] as const) {
+      const sy = ground(lx, lz);
+      plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
+      let material = labelsCache.get(title);
+      if (!material) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 90;
+        const c = canvas.getContext("2d")!;
+        c.fillStyle = "#26282a";
+        c.fillRect(0, 0, 512, 90);
+        c.fillStyle = "#d9c29c";
+        c.fillRect(7, 6, 14, 78);
+        c.fillStyle = "#ffedcd";
+        c.font = "bold 36px Arial";
+        c.textAlign = "center";
+        c.fillText(title, 264, 58);
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        material = new T.MeshStandardMaterial({ map });
+        labelsCache.set(title, material);
+      }
+      const sign = new T.Mesh(board, material);
+      sign.position.set(lx, sy + 2.16, lz + 0.11);
+      props.add(sign);
+    }
   }
   batch(props);
   scene.add(props);
@@ -301,10 +518,16 @@ export function landscape(
       "#include <normal_fragment_begin>\n if(dot(vViewPosition,vViewPosition)<2.56)discard;normal=normalize(mat3(viewMatrix)*vec3(0.,1.,.15));",
     );
     s.vertexShader =
-      "uniform float tick;\n" +
+      "uniform float tick; varying float crownH;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
+        "#include <begin_vertex>\n crownH=clamp(position.y,0.,1.); transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
+      );
+    s.fragmentShader =
+      "varying float crownH;\n" +
+      s.fragmentShader.replace(
+        "#include <color_fragment>",
+        "#include <color_fragment>\n diffuseColor.rgb*=mix(.72,1.10,crownH)*vec3(1.,.98,.94);",
       );
   };
   // Both tree cutouts occupy the same row of the atlas. Select by trunk
@@ -408,8 +631,8 @@ export function landscape(
     stream.add(X + 32, Z + 32, () => {
       const batches = lists.map((list, i) => {
         const o = new T.InstancedMesh(
-          i === 4 ? rock : sprites[i],
-          i === 4 ? stone : i === 0 ? trees : foliage,
+          i === 4 ? (rockGeo ?? rock) : sprites[i],
+          i === 4 ? (rockMat ?? stone) : i === 0 ? trees : foliage,
           list.length,
         );
         list.forEach((m, j) => {
@@ -441,7 +664,7 @@ export function landscape(
     logs.setMatrixAt(i, log.matrix);
   });
   scene.add(logs);
-  const waterFinish = waterSurface();
+  const waterFinish = waterSurface(earth);
   const waterMat = waterFinish.material;
   const water = new T.Mesh(new T.PlaneGeometry(890, 27, 128, 12), waterMat);
   water.rotation.x = -Math.PI / 2;
@@ -449,76 +672,32 @@ export function landscape(
   waterFinish.depth(water);
   scene.add(water);
   for (const [x, z, h] of pools) {
-    const pool = new T.Mesh(new T.CircleGeometry(1, 32), waterMat);
+    const pool = new T.Mesh(new T.RingGeometry(0, 1, 32, 8), waterMat);
     pool.rotation.x = -Math.PI / 2;
-    pool.scale.set(1.99, 2.92, 1);
+    pool.scale.set(2.35, 3.25, 1);
     pool.position.set(x, h, z);
-    waterFinish.depth(pool);
+    // Muddy pools inside MudBeds carry heavy turbidity; rocky streams stay clearer.
+    waterFinish.depth(pool, mudBedAt(x, z) ? 0.82 : 0.28);
     scene.add(pool);
   }
-  // distant ridgelines
-  const mountains = new T.CylinderGeometry(1370, 1370, 1, 180, 5, true),
-    mp = mountains.attributes.position;
-  for (let i = 0; i < mp.count; i++) {
-    const a = Math.atan2(mp.getX(i), mp.getZ(i));
-    mp.setY(
-      i,
-      -490 +
-        (0.5 + mp.getY(i)) *
-          (690 + 85 * Math.sin(a * 9) + 32 * Math.cos(22 * a) + seed() * 29),
-    );
-  }
-  const shades = [];
-  for (let i = 0; i < mp.count; i++) {
-    const h = smooth(mp.getY(i), 24, 280);
-    shades.push(0.83 - 0.62 * h, 0.83 - 0.49 * h, 0.73 - 0.42 * h);
-  }
-  mountains.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
-  mountains.computeVertexNormals();
-  const peaks = new T.Mesh(
-    mountains,
-    new T.MeshBasicMaterial({
-      side: T.BackSide,
-      vertexColors: true,
-      fog: false,
-    }),
-  );
-  peaks.material.onBeforeCompile = (s) => {
-    s.uniforms.haze = { value: (scene.fog as T.FogExp2).color };
-    s.vertexShader =
-      "varying float ridge;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n ridge=position.y;",
-      );
-    s.fragmentShader =
-      "uniform vec3 haze;varying float ridge;\n" +
-      s.fragmentShader.replace(
-        "#include <opaque_fragment>",
-        "outgoingLight=mix(haze,outgoingLight,smoothstep(15.,225.,ridge)*.78);\n #include <opaque_fragment>",
-      );
-  };
-  scene.add(peaks);
-  const valley = () => {};
+  // Western Ghats layered panorama + distant valley village (no hollow fog-wall cylinder!)
+  const panorama = buildPanorama(scene);
   const last = new V();
   let lastQ = -1,
     revision = -1;
-  return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
-    valley();
-    peaks.material.color.setScalar(1 - night * 0.986);
-    waterFinish.update(
-      t,
-      wet,
-      q,
-      p.x,
-      p.z,
-      d.wheels.some((w) => w.kind === "water" && w.contact) ? d.speed : 0,
-    );
-    peaks.position.set(p.x, p.y, p.z);
-    peaks.visible = (scene.fog as T.FogExp2).density < 0.012;
+  return (
+    p: T.Vector3,
+    q: number,
+    wet: number,
+    t: number,
+    night = 0,
+    waterEnv?: WaterEnv,
+  ) => {
+    panorama.update(night, p);
+    waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining, waterEnv);
     time.value = t;
-    terrain.roughness = 0.94 - wet * 0.38;
-    terrain.color.setScalar(1 - wet * 0.4);
+    terrain.roughness = 0.94 - wet * 0.27;
+    terrain.color.setScalar(1 - wet * 0.27);
     if (
       q === lastQ &&
       last.distanceToSquared(p) < 4 &&
@@ -541,6 +720,8 @@ export function landscape(
         ids[dist < [55, 105, 135][q] ? 0 : dist < [110, 195, 240][q] ? 1 : 2],
       );
     }
+    for (const tile of overview)
+      farTerrain.setVisibleAt(tile.id, !tile.detail?.visible);
     for (const g of groups) {
       const dist = Math.hypot(g.x - p.x, g.z - p.z);
       g.batches.forEach((o, i) => {

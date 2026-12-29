@@ -71,8 +71,9 @@ export function texturedDetail(
         vec2 grain=texture2D(detailnor_gl,detailUV).xy*2.-1.;
         vec3 dpdx=dFdx(-vViewPosition),dpdy=dFdy(-vViewPosition);
         vec2 duvdx=dFdx(detailUV),duvdy=dFdy(detailUV);
-        vec3 tangent=normalize(dpdx*duvdy.y-dpdy*duvdx.y);
-        vec3 bitangent=normalize(-dpdx*duvdy.x+dpdy*duvdx.x);
+        vec3 tangent=dpdx*duvdy.y-dpdy*duvdx.y;
+        vec3 bitangent=-dpdx*duvdy.x+dpdy*duvdx.x;
+        tangent/=max(length(tangent),.0001); bitangent/=max(length(bitangent),.0001);
         normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*${(amount * 0.25).toFixed(2)});`,
         );
   };

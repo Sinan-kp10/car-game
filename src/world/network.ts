@@ -16,15 +16,7 @@ export function roads(z: number) {
 }
 
 export type Ground =
-  | "asphalt"
-  | "dirt"
-  | "grass"
-  | "deep"
-  | "clay"
-  | "rock"
-  | "sand"
-  | "gravel"
-  | "concrete";
+  "asphalt" | "dirt" | "grass" | "rock" | "sand" | "gravel" | "concrete";
 export type Point = { x: number; z: number };
 type Anchor = [number, number, number];
 export type Trail = {
@@ -40,6 +32,8 @@ export const park = (x: number, z: number, extra: number) =>
   Math.abs(x - 278) <= 35 + extra && Math.abs(z - 256) <= 55 + extra;
 export const mudAnnex = (x: number, z: number, extra: number) =>
   Math.abs(x - 349) <= 22 + extra && Math.abs(z - 256) <= 50 + extra;
+export const rockAnnex = (x: number, z: number, extra: number) =>
+  Math.abs(x - 196) <= 40 + extra && Math.abs(z - 251) <= 47 + extra;
 export const bridges = [
   { x: 0, width: 2.65 },
   { x: -318, width: 1.93 },
@@ -96,10 +90,10 @@ trail(
   mill,
 );
 trail(
-  "Deep Mud",
-  "deep",
+  "Mill Track",
+  "dirt",
   3.25,
-  3,
+  2,
   mill,
   [-244, 176, 21],
   [-190, 213, 15],
@@ -150,8 +144,8 @@ trail(
   [0, -320, 40],
 );
 trail(
-  "Clay Traverse",
-  "clay",
+  "West Traverse",
+  "dirt",
   3.3,
   2,
   joint(1, 90, 36),
@@ -161,7 +155,7 @@ trail(
 );
 trail(
   "Swamp Crossing",
-  "deep",
+  "dirt",
   3.6,
   2,
   westFord,
@@ -295,6 +289,89 @@ trail(
   [300, 306, 23],
 );
 trail("Spine Ramp", "concrete", 3.3, 3, [278, 306, 23], [278, 206, 23]);
+// Surveyed mountain switchbacks and rising 24m-radius hairpins with varied alpine grades.
+const highlandPoints: Vector3[] = [];
+let expeditionLength = 0;
+let highlandY = 110;
+function survey(x: number, z: number, leg: number, inHairpin: boolean) {
+  const prev = highlandPoints.at(-1);
+  if (prev) {
+    const ds = Math.hypot(x - prev.x, z - prev.z);
+    expeditionLength += ds;
+    // Progressive mountain ascent: gentle foothills, sustained steep climbs (up to ~24%),
+    // two short natural ridge dips, and rising hairpins (+3.5% boost).
+    const baseGrade =
+      leg < 2
+        ? 0.105 + leg * 0.018
+        : leg < 5
+          ? 0.138 + (leg - 2) * 0.014
+          : 0.158 + (leg - 5) * 0.01;
+    // Three distinct sustained steep technical climbs (Leg 3, post-water Leg 4, & Leg 7)
+    const steepBoost =
+      (leg === 3 ? Math.exp(-(((x - 10) / 55) ** 2)) * 0.075 : 0) +
+      (leg === 4 ? Math.exp(-(((x + 22) / 36) ** 2)) * 0.06 : 0) +
+      (leg === 7 ? Math.exp(-(((x - 12) / 52) ** 2)) * 0.068 : 0);
+    const undulation = inHairpin
+      ? 0.035
+      : Math.sin(expeditionLength * 0.017) * 0.028 +
+        steepBoost -
+        (leg === 2 ? Math.exp(-(((x + 48) / 28) ** 2)) * 0.165 : 0) -
+        (leg === 5 ? Math.exp(-(((x - 72) / 26) ** 2)) * 0.185 : 0);
+    const grade = clamp(baseGrade + undulation, -0.055, 0.24);
+    highlandY += ds * grade;
+  }
+  highlandPoints.push(new Vector3(x, highlandY, z));
+}
+for (let leg = 0; leg < 9; leg++) {
+  const direction = leg % 2 === 0 ? 1 : -1;
+  const z = -520 - leg * 48;
+  for (let j = leg ? 1 : 0; j <= 80; j++)
+    survey(direction * (-120 + j * 3), z, leg, false);
+  if (leg < 8)
+    for (let j = 1; j <= 24; j++) {
+      const a = (j / 24) * Math.PI;
+      survey(
+        direction * (120 + 24 * Math.sin(a)),
+        z - 24 + 24 * Math.cos(a),
+        leg,
+        true,
+      );
+    }
+}
+export const highlandSummit = {
+  x: 170,
+  z: -960,
+  y: highlandPoints.at(-1)!.y + 10,
+};
+trail(
+  "Highland Approach",
+  "dirt",
+  4.2,
+  1,
+  [-247, -351, 98],
+  [-280, -410, 102],
+  [-270, -470, 106],
+  [-180, -520, 108],
+  [-120, -520, highlandPoints[0].y],
+);
+trails.push({
+  id: trails.length,
+  name: "Highland Pass",
+  type: "dirt",
+  width: 3.5,
+  grade: 2,
+  points: highlandPoints,
+});
+trail(
+  "Highland Viewpoint",
+  "gravel",
+  4.5,
+  1,
+  [120, -904, highlandPoints.at(-1)!.y],
+  [155, -930, highlandSummit.y - 4],
+  [highlandSummit.x, highlandSummit.z, highlandSummit.y],
+);
+export const highlandTrail = trails.find((t) => t.name === "Highland Pass")!;
 // Index only additional trails for terrain queries. The original road functions remain analytic.
 type Segment = {
   road: Trail;
@@ -305,7 +382,7 @@ type Segment = {
   len: number;
   along: number;
 };
-const cells: Segment[][] = Array.from({ length: 64 * 64 }, () => []);
+const cells = new Map<string, Segment[]>();
 const cell = (v: number) => Math.floor(v / 16) + 32;
 for (const road of trails.slice(3)) {
   let along = 0;
@@ -325,20 +402,24 @@ for (const road of trails.slice(3)) {
         let Z = cell(Math.min(a.z, b.z) - 16);
         Z <= cell(Math.max(a.z, b.z) + 16);
         Z++
-      )
-        cells[X * 64 + Z].push(seg);
+      ) {
+        const key = `${X},${Z}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key)!.push(seg);
+      }
     along += len;
   }
 }
-export function nearest(x: number, z: number) {
+export function nearest(x: number, z: number, includeHighland = true) {
   let best = 256,
     hit: Segment | undefined,
     f = 0;
-  const list = cells[cell(x) * 64 + cell(z)];
+  const list = cells.get(`${cell(x)},${cell(z)}`);
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
-    const s = list[i],
-      u = x - s.a.x,
+    const s = list[i];
+    if (!includeHighland && s.road.name.startsWith("Highland")) continue;
+    const u = x - s.a.x,
       v = z - s.a.z,
       t = clamp((s.dx * u + s.dz * v) / (s.len * s.len), 0, 1);
     const ds = (u - s.dx * t) ** 2 + (v - s.dz * t) ** 2;

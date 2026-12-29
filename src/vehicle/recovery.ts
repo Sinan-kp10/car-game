@@ -1,6 +1,6 @@
 import { Vector3, Quaternion } from "three";
 import R from "@dimforge/rapier3d-compat";
-import { bridge, ground, poolAt } from "../world/map.ts";
+import { bridge, ground, poolAt, mountainNorth } from "../world/map.ts";
 import type { Drive } from "./drive.ts";
 type Pose = { x: number; z: number; yaw: number };
 const envelope = new R.Cuboid(1.16, 0.97, 2.52);
@@ -14,7 +14,7 @@ export class Recovery {
   }
   // The local static collider stream covers the entire search radius.
   fits(d: Drive, { x, z, yaw }: Pose) {
-    if (Math.abs(x) > 418 || z < -418 || z > 2468) return false;
+    if (Math.abs(x) > 418 || z < mountainNorth + 30 || z > 2468) return false;
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
     let low = Infinity,

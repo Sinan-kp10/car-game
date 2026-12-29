@@ -1,10 +1,15 @@
 import { puddleAt, surfaceMaps } from "./surfaces";
 import { mudSystem } from "../world/mud";
+import {
+  rockSystem,
+  buildRockGeometries,
+  createRockMaterial,
+} from "../world/rocks";
 import { WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { ground } from "../world/map";
+import { ground, poolAt } from "../world/map";
 import { suv } from "../vehicle/suv";
 import type { Drive } from "../vehicle/drive";
 import { landscape } from "../world/world";
@@ -15,7 +20,6 @@ const dustySurfaces = new Set([
   "sand",
   "grass",
   "mud",
-  "clay",
   "deep",
 ]);
 export function view(
@@ -25,9 +29,10 @@ export function view(
   plants: T.Texture,
   signal: AbortSignal,
   vehicleModel?: T.Object3D,
+  hdrEnv?: T.DataTexture,
 ) {
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(57, 1, 0.055, 1600),
+    camera = new T.PerspectiveCamera(57, 1, 0.08, 5200),
     { car, update, finish, driver, configure } = suv(vehicleModel);
   scene.add(car);
   configure(d);
@@ -45,59 +50,113 @@ export function view(
 
   const stream = new WorldStream();
   const atlas = relief(d.heights);
-  const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
+  const rockWet = { value: 0 };
+  const rockGeos = buildRockGeometries();
+  const forestRockMat = createRockMaterial(rockWet);
+  const land = landscape(
+    scene,
+    d,
+    earth,
+    plants,
+    atlas.terrain,
+    stream,
+    rockGeos.geos[0],
+    forestRockMat,
+  );
   const mud = mudSystem(scene);
   d.rutAt = mud.rutAt;
+  const rocks = rockSystem(scene, d, rockWet, rockGeos);
+  const origSyncObstacles = d.syncObstacles;
+  d.syncObstacles = () => {
+    origSyncObstacles();
+    rocks.sync(d.position);
+  };
+  rocks.sync(d.position);
   const base = atlas.finish();
-  const sun = new T.DirectionalLight(0xffe2b2, 2.8),
-    skyLight = new T.HemisphereLight(0xe4eeff, 0x8b8675, 1.35);
+  const sun = new T.DirectionalLight(0xfff0d4, 3.0),
+    skyLight = new T.HemisphereLight(0xc8dcf5, 0x5c5243, 1.05);
   scene.add(sun, sun.target, skyLight);
   sun.castShadow = true;
-  sun.shadow.normalBias = 0.022;
-  sun.shadow.bias = -0.00022;
+  sun.shadow.normalBias = 0.026;
+  sun.shadow.bias = -0.00018;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
-  const env = document.createElement("canvas");
-  env.width = 512;
-  env.height = 256;
-  const c = env.getContext("2d")!,
-    gradient = c.createLinearGradient(0, 0, 0, 256);
-  ["#7ab6e7", "#d9eaff", "#fff6d4", "#514d35", "#312716"].forEach((v, i) =>
-    gradient.addColorStop([0, 0.38, 0.48, 0.53, 1][i], v),
-  );
-  c.fillStyle = gradient;
-  c.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 150; i++) {
-    c.fillStyle = "#2a3623";
-    c.fillRect(
-      Math.random() * 512,
-      95 + Math.random() * 37,
-      Math.random() * 21,
-      45,
+  renderer.toneMappingExposure = 0.98;
+  let envTex: T.Texture;
+  if (hdrEnv) {
+    const pmrem = new T.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    envTex = pmrem.fromEquirectangular(hdrEnv).texture;
+    hdrEnv.dispose();
+    pmrem.dispose();
+  } else {
+    const env = document.createElement("canvas");
+    env.width = 512;
+    env.height = 256;
+    const c = env.getContext("2d")!,
+      gradient = c.createLinearGradient(0, 0, 0, 256);
+    ["#7ab6e7", "#d9eaff", "#fff6d4", "#514d35", "#312716"].forEach((v, i) =>
+      gradient.addColorStop([0, 0.38, 0.48, 0.53, 1][i], v),
     );
+    c.fillStyle = gradient;
+    c.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 150; i++) {
+      c.fillStyle = "#2a3623";
+      c.fillRect(
+        Math.random() * 512,
+        95 + Math.random() * 37,
+        Math.random() * 21,
+        45,
+      );
+    }
+    envTex = new T.CanvasTexture(env);
+    envTex.mapping = T.EquirectangularReflectionMapping;
+    envTex.colorSpace = T.SRGBColorSpace;
   }
-  const envTex = new T.CanvasTexture(env);
-  envTex.mapping = T.EquirectangularReflectionMapping;
-  envTex.colorSpace = T.SRGBColorSpace;
   scene.environment = envTex;
-  scene.environmentIntensity = 0.77;
+  scene.environmentIntensity = 0.88;
   const sky = new T.Mesh(
-    new T.SphereGeometry(1450, 36, 24),
+    new T.SphereGeometry(4600, 36, 24),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
-      uniforms: { cloud: { value: 0 }, dusk: { value: 0 }, warm: { value: 0 } },
+      uniforms: {
+        cloud: { value: 0 },
+        dusk: { value: 0 },
+        warm: { value: 0 },
+        time: { value: 0 },
+        sunDir: { value: new T.Vector3(-0.65, 0.56, 0.28).normalize() },
+      },
       vertexShader: `varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `
- varying vec3 dir;uniform float cloud,dusk,warm;
- void main(){vec3 n=normalize(dir);float h=max(n.y,0.);
- vec3 color=mix(vec3(1.,.88,.64),vec3(.12,.46,.93),pow(h,.42));
- color+=vec3(1.,.83,.52)*pow(max(dot(n,normalize(vec3(-.65,.64,-.42))),0.),32.)*2.;
- color=mix(color,vec3(.51,.58,.64)-h*.24,cloud);
- color=mix(color,vec3(1.,.34,.1),warm*pow(1.-h,5.)*.7);
- gl_FragColor=vec4(mix(color,vec3(.008,.016,.052)*(1.-h*.82),dusk),1.);
+ varying vec3 dir;uniform float cloud,dusk,warm,time;uniform vec3 sunDir;
+ float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
+ float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+ float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.04;a*=.5;}return v;}
+ void main(){
+ vec3 n=normalize(dir);float h=max(n.y,0.);
+ vec3 zenith=vec3(.11,.36,.78);
+ vec3 horizon=mix(vec3(.78,.86,.93),vec3(.96,.83,.66),warm*.85);
+ vec3 color=mix(horizon,zenith,pow(h,.46));
+ float sDot=max(dot(n,normalize(sunDir)),0.);
+ float sunDisc=smoothstep(.9991,.99965,sDot)*(1.-cloud*.88);
+ float mDot=max(dot(n,-normalize(sunDir)),0.);
+ float moonDisc=smoothstep(.9992,.9996,mDot)*dusk*(1.-cloud*.85);
+ color+=vec3(1.,.90,.70)*pow(sDot,14.)*.24*(1.-cloud*.72)*(1.-dusk*.9);
+ color+=vec3(1.,.97,.88)*sunDisc*2.4;
+ vec2 cuv=n.xz/(h+.18)*1.5+vec2(time*.008,time*.003);
+ float cMask=smoothstep(mix(.52,.22,cloud),mix(.82,.68,cloud),fbm(cuv))*smoothstep(0.,.14,h);
+ vec3 cLight=mix(vec3(.96,.95,.92),vec3(.62,.66,.70),cloud*.75);
+ cLight=mix(cLight,vec3(1.,.64,.42),warm*.55);
+ float cShade=fbm(cuv+vec2(.12,.08));
+ color=mix(color,cLight*mix(.72,1.04,smoothstep(.2,.8,cMask-cShade+.5)),cMask*mix(.55,.92,cloud));
+ color=mix(color,vec3(.50,.56,.62)-h*.18,cloud*.45);
+ color=mix(color,vec3(.98,.38,.14),warm*pow(1.-h,4.5)*.58);
+ vec3 nightSky=vec3(.012,.022,.055)*(1.-h*.72);
+ nightSky+=vec3(.58,.68,.88)*pow(mDot,28.)*.24*(1.-cloud*.72);
+ nightSky+=vec3(.92,.95,1.)*moonDisc*(.88+.12*fbm(n.xy*42.));
+ gl_FragColor=vec4(mix(color,nightSky,dusk),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  }`,
@@ -157,8 +216,11 @@ export function view(
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.844;
   scene.add(shadow);
+  const contactMat = shadow.material.clone();
+  contactMat.opacity = 0.35;
   const contacts = d.wheels.map(() => {
     const m = shadow.clone();
+    m.material = contactMat;
     m.scale.set(0.21, 0.145, 1);
     scene.add(m);
     return m;
@@ -189,7 +251,8 @@ export function view(
   const state = {
     quality: 1,
     weather: 0,
-    day: 1,
+    day: 0,
+    clock: 9 / 24,
     mode: 0,
     dragging: false,
     orbit: 0,
@@ -285,7 +348,9 @@ export function view(
   window.addEventListener("resize", resize, { signal });
   const evening = new T.Color(0x17233b),
     skyTone = new T.Color(),
-    sunTone = new T.Color();
+    sunTone = new T.Color(),
+    warmSun = new T.Color(0xffb477),
+    moonSun = new T.Color(0xa3b4d0);
   function render(dt: number, alpha: number) {
     time += dt;
     if (state.quality > 0) {
@@ -296,20 +361,26 @@ export function view(
       q = state.quality,
       w = state.weather;
     const blend = 1 - Math.exp(-dt * 2);
+    const sunAngle = (state.clock - 0.25) * Math.PI * 2;
+    const elev = Math.sin(sunAngle);
+    const horiz = Math.cos(sunAngle);
+    const targetNight = (1 - T.MathUtils.smoothstep(elev, -0.14, 0.16)) * 0.96;
+    const targetWarm = Math.exp(-(((elev - 0.08) / 0.16) ** 2));
     const night = (sky.material.uniforms.dusk.value +=
-      ([0.035, 0, 0.46, 0.986][state.day] - sky.material.uniforms.dusk.value) *
-      blend);
+      (targetNight - sky.material.uniforms.dusk.value) * blend);
     const warm = (sky.material.uniforms.warm.value +=
-      ([0.58, 0, 0.95, 0.03][state.day] - sky.material.uniforms.warm.value) *
-      blend);
-    const passMist =
-      T.MathUtils.smoothstep(p.z, 395, 610) *
-      (1 - T.MathUtils.smoothstep(p.z, 1280, 1650));
-    scene.environmentIntensity = 0.77 - night * 0.68;
-    sun.color.lerp(
-      sunTone.setHex([0xffc888, 0xffe2b2, 0xff8e50, 0x919eca][state.day]),
-      blend,
-    );
+      (targetWarm - sky.material.uniforms.warm.value) * blend);
+    scene.environmentIntensity =
+      [0.88, 0.72, 0.58, 0.65][w] * (1 - night * 0.72);
+    renderer.toneMappingExposure +=
+      ([0.92, 0.98, 1.0, 0.96][w] * (1 + night * 0.22) -
+        renderer.toneMappingExposure) *
+      blend;
+    sunTone
+      .setHex(0xfffaf0)
+      .lerp(warmSun, warm * 0.68)
+      .lerp(moonSun, night);
+    sun.color.lerp(sunTone, blend);
     d.raining +=
       ((w === 2 ? 1 : 0) - d.raining) *
       (1 - Math.exp(-dt / (w === 2 ? 2.2 : 1.5)));
@@ -317,38 +388,48 @@ export function view(
     d.wet +=
       ((w === 2 ? 1 : 0) - d.wet) * (1 - Math.exp(-dt / (w === 2 ? 18 : 55)));
     cabinFill.intensity = state.mode
-      ? 0.24 * (1 - night) * (w === 2 ? 0.65 : 1) + 0.015
+      ? 0.3 * (1 - night) * (w === 2 ? 0.68 : 1) + 0.025
       : 0;
+    const isDay = elev > -0.06;
+    const lightOffX = isDay ? horiz * 68 : -horiz * 50;
+    const lightOffY = isDay ? Math.max(8, elev * 64) : Math.max(18, -elev * 45);
+    const lightOffZ = isDay ? 24 : -20;
+    sky.material.uniforms.time.value = time;
+    sky.material.uniforms.sunDir.value
+      .set(lightOffX, lightOffY, lightOffZ)
+      .normalize();
     sky.material.uniforms.cloud.value +=
       ((w ? 1 : 0) - sky.material.uniforms.cloud.value) * blend;
     sky.position.copy(p);
     fog.color.lerp(
       skyTone
-        .setHex([0xffeed8, 0xbac6cc, 0x89959a, 0xd4d9d7][w])
-        .lerp(sunTone.setHex(0xffb381), warm * 0.52)
+        .setHex([0xdce6ef, 0xb8c4cc, 0x849198, 0xcfd6d4][w])
+        .lerp(sunTone.setHex(0xffb88a), warm * 0.5)
         .lerp(evening, night),
       blend,
     );
-    fog.density +=
-      ([0.008, 0.006, 0.0046][q] *
-        [1, 1.47, 2.1, 4][w] *
-        (1 +
-          0.18 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) -
-          passMist *
-            (0.53 +
-              0.085 * Math.sin(p.y * 0.043) +
-              (q === 2 && w === 0 ? 0.24 : 0))) -
-        fog.density) *
-      blend;
+    const fogBlend = 1 - Math.exp(-dt * 2.5);
+    const baseWeatherFog = [0.00072, 0.00125, 0.0022, 0.0072][w];
+    const summitClear =
+      w === 3
+        ? 0.08
+        : 0.56 *
+          T.MathUtils.smoothstep(p.y, 160, 440) *
+          (1 - T.MathUtils.smoothstep(p.z, -480, -400));
+    const targetFog = Math.max(
+      w === 3 ? 0.0052 : 0.00024,
+      baseWeatherFog *
+        (1 - summitClear) *
+        (1 + 0.14 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) + warm * 0.25),
+    );
+    fog.density += (targetFog - fog.density) * fogBlend;
+    const dayScale = Math.max(0.24, 1 - night * 0.8);
     sun.intensity +=
-      ([3.12, 0.84, 0.36, 0.51][w] * (1 - night * 0.958) - sun.intensity) *
-      blend;
+      ([2.95, 0.95, 0.44, 0.58][w] * dayScale - sun.intensity) * blend;
     skyLight.intensity +=
-      ([1.21, 1.53, 1.01, 1.85][w] * (1 - night * 0.79) - skyLight.intensity) *
+      ([1.08, 1.2, 0.96, 1.32][w] * (1 - night * 0.64) - skyLight.intensity) *
       blend;
-    sun.position
-      .copy(p)
-      .add(new V(state.day === 0 ? 57 : -57, 48 - warm * 25, 24));
+    sun.position.set(p.x + lightOffX, p.y + lightOffY, p.z + lightOffZ);
     sun.target.position.copy(p);
     sun.updateMatrixWorld(true);
     sun.target.updateMatrixWorld(true);
@@ -385,7 +466,6 @@ export function view(
         point = wheel.point,
         soft =
           wheel.kind === "mud" ||
-          wheel.kind === "clay" ||
           wheel.kind === "sand" ||
           wheel.kind === "dirt" ||
           wheel.kind === "deep" ||
@@ -419,6 +499,15 @@ export function view(
           puddleAt(t.point.x, t.point.z, d.wet) > 0.12 ||
           d.wet > 0.7;
         const wheelSpeed = Math.abs(t.spin - t.previousSpin) * 0.483 * 120;
+        const waterDepth =
+          t.kind === "water"
+            ? Math.max(
+                0,
+                (poolAt(t.point.x, t.point.z)?.[2] ?? 0.084) - t.point.y,
+              )
+            : 0;
+        const waterLift =
+          Math.min(1, waterDepth * 3) * Math.min(1, wheelSpeed / 10);
         const intensity = Math.min(
           2,
           (wheelSpeed + Math.abs(d.speed)) / 16 + t.slip * 2,
@@ -426,29 +515,41 @@ export function view(
         if (
           !t.contact ||
           (!soft && !wet) ||
-          Math.random() > dt * (5 + q * 7) * intensity
+          Math.random() >
+            dt *
+              (4 + q * 4) *
+              intensity *
+              (t.kind === "water" ? Math.min(1, waterDepth * 6) : 1)
         )
           continue;
         const a = particles[index++ % particles.length],
           s = a.sprite,
           water = wet;
         a.life = 1;
-        a.splash =
-          water || t.kind === "deep" || t.kind === "mud" || t.kind === "clay";
+        a.splash = water || t.kind === "deep" || t.kind === "mud";
         s.visible = true;
         s.position.copy(t.point);
+        if (waterDepth > 0) s.position.y += waterDepth;
         s.material.color.setHex(
           t.kind === "deep"
             ? 0x3b2110
-            : t.kind === "clay" || t.kind === "mud"
+            : t.kind === "mud"
               ? 0x532e17
               : water
-                ? 0xc4daeb
-                : 0xd5ab7b,
+                ? 0xb6b8a7
+                : t.kind === "rock"
+                  ? 0x9c968b
+                  : 0xd5ab7b,
         );
         a.v.set(
           Math.random() - 0.5,
-          water ? 3 : t.kind === "deep" ? 2.2 : 1,
+          water
+            ? 0.5 + waterLift * 1.9
+            : t.kind === "deep"
+              ? 2.2
+              : t.kind === "rock"
+                ? 1.4
+                : 1,
           Math.random() - 0.5,
         );
       }
@@ -468,21 +569,27 @@ export function view(
     shadow.rotation.set(
       -Math.PI / 2,
       0,
-      -new T.Euler().setFromQuaternion(car.quaternion, "YXZ").y,
+      -bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y,
     );
     for (let i = 0; i < 4; i++) {
       const m = contacts[i],
         wheel = d.wheels[i];
-      m.visible = q === 0 && wheel.contact;
-      m.quaternion
-        .setFromUnitVectors(new V(0, 1, 0), wheel.normal)
-        .multiply(tilt);
+      m.visible = wheel.contact && wheel.kind !== "water";
+      m.quaternion.setFromUnitVectors(upAxis, wheel.normal).multiply(tilt);
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
     const lv = d.body.linvel();
     stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
-    land(p, q, d.wet, time, night);
+    land(p, q, d.wet, time, night, {
+      sunDir: sky.material.uniforms.sunDir.value,
+      sunColor: sun.color,
+      night,
+      cloud: sky.material.uniforms.cloud.value,
+      fogColor: fog.color,
+    });
+    rockWet.value = d.wet;
+    rocks.sync(p);
     mud.update(d, dt, d.wet);
     const rear = new V(0, 0, 1).applyQuaternion(car.quaternion),
       yaw = Math.atan2(rear.x, rear.z);
@@ -562,7 +669,8 @@ export function view(
   function dispose() {
     const resources = new Set<{ dispose(): void }>([earth, plants, envTex]);
     scene.traverse((obj) => {
-      if (obj instanceof T.InstancedMesh) resources.add(obj);
+      if (obj instanceof T.InstancedMesh || obj instanceof T.BatchedMesh)
+        resources.add(obj);
       if (
         obj instanceof T.Mesh ||
         obj instanceof T.Line ||
@@ -580,6 +688,8 @@ export function view(
     });
     sun.shadow.dispose();
     mud.dispose();
+    rocks.dispose();
+    forestRockMat.dispose();
     for (const texture of Object.values(surfaceMaps)) resources.add(texture);
     for (const r of resources) r.dispose();
   }

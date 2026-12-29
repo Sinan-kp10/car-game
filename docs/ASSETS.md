@@ -38,3 +38,7 @@ Development tooling includes TypeScript 5.9.3 and Playwright 1.66.1 under Apache
 ## Valley expansion
 
 The town structures, roadside graphics, rural terrain, additional vegetation geometry, traffic vehicles, articulated characters and movement paths are original procedural assets. The landscape reuses the local earth and foliage atlases. Vehicle ambience and waterfall noise reuse the Web Audio oscillators and noise buffer. No new packages, downloaded media, mapping APIs or additional licenses are required.
+
+## Highland Pass and current engine audio
+
+Highland Pass reuses the existing terrain, vegetation, mud and rock materials. Signs, fences and distant mountain geometry are procedural project assets. No new media was downloaded. The earlier six recorded car-engine loops by domasx2 have been restored from Git; the Wrangler and construction-vehicle excerpts were removed. See `public/licenses/Engine-Audio.txt` for source attribution and runtime processing. Earlier statements about synthesis-only audio describe project history, not the current recorded engine implementation.

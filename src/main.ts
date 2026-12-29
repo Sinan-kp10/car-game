@@ -1,5 +1,6 @@
 import { loadSurfaceMaps } from "./rendering/surfaces";
 import { loadMudMaps } from "./world/mud";
+import { loadRockMaps } from "./world/rocks";
 import { challenges } from "./world/trials";
 import { controls as bind } from "./input/bindings";
 import { createDrivingControls, controlsMarkup } from "./ui/controls";
@@ -26,6 +27,7 @@ import {
 } from "lucide";
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { Drive, dt } from "./vehicle/drive";
 import { view } from "./rendering/view";
 import { AudioBus } from "./audio/audio";
@@ -85,6 +87,16 @@ function input(canvas: HTMLCanvasElement) {
         return;
       e.preventDefault();
       canvas.focus({ preventScroll: true });
+      if (
+        !document.pointerLockElement &&
+        modal.hidden &&
+        !map?.open &&
+        document.getElementById("driving-controls-panel")?.hidden !== false
+      ) {
+        try {
+          Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+        } catch {}
+      }
       canvas.setPointerCapture(e.pointerId);
       pointer = e.pointerId;
       game.state.dragging = true;
@@ -161,7 +173,16 @@ function toggleMap() {
 function syncCursor() {
   const controlsOpen =
     document.getElementById("driving-controls-panel")?.hidden === false;
-  const hide = playing && modal.hidden && !controlsOpen && !map?.open;
+  const mapOpen =
+    !!map?.open || document.getElementById("atlas")?.hidden === false;
+  const hide =
+    playing &&
+    menu.hidden &&
+    load.hidden &&
+    modal.hidden &&
+    !controlsOpen &&
+    !mapOpen;
+  if (!hide && document.pointerLockElement) document.exitPointerLock?.();
   document.body.classList.toggle("cursor-hidden", hide);
 }
 const el = (id: string) => document.getElementById(id)!;
@@ -178,6 +199,20 @@ let autoQuality = 2,
   autoCooldown = 0;
 let autoWeather = 0,
   weatherTimer = 45 + Math.random() * 45;
+const dayCycleSeconds = 15 * 60;
+const days = ["Auto", "Morning", "Noon", "Night"];
+const dayClocks = [9 / 24, 6.85 / 24, 12.2 / 24, 0];
+let dayClock = dayClocks[0];
+function syncDay(dt = 0) {
+  if (!game) return;
+  if (prefs.day === 0) {
+    dayClock = (dayClock + dt / dayCycleSeconds) % 1;
+  } else {
+    dayClock = dayClocks[prefs.day] ?? dayClocks[0];
+  }
+  game.state.day = prefs.day;
+  game.state.clock = dayClock;
+}
 function syncWeather(dt = 0) {
   if (!game) return;
   if (prefs.weather === 0) {
@@ -194,7 +229,7 @@ function syncWeather(dt = 0) {
 const defaults = {
   quality: 0,
   weather: 0,
-  day: 1,
+  day: 0,
   master: 70,
   engine: 75,
   environment: 65,
@@ -208,6 +243,8 @@ let hasPrefs = false;
 try {
   Object.assign(prefs, JSON.parse(localStorage.trailforge));
   if (prefs.quality > 3) prefs.quality = 3;
+  if (prefs.day === 5) prefs.day = 3;
+  else if (prefs.day < 0 || prefs.day > 3) prefs.day = 0;
   hasPrefs = true;
 } catch {}
 let game: ReturnType<typeof view>,
@@ -272,7 +309,7 @@ function save() {
   icons();
   if (game) {
     syncWeather();
-    game.state.day = prefs.day;
+    syncDay();
     d.setManual(prefs.manual);
     const targetQ =
       prefs.quality === 0 ? autoQuality : Math.max(0, prefs.quality - 1);
@@ -363,7 +400,7 @@ function settings() {
     field("fps", "Show FPS");
     field("sensitivity", "Camera sensitivity");
     field("manual", "Transmission", ["Automatic", "Manual"]);
-    field("day", "Time of day", ["Morning", "Afternoon", "Evening", "Night"]);
+    field("day", "Time of day", days);
   }
   populate();
   modal
@@ -516,18 +553,29 @@ async function start() {
       await stage(20, "Loading forest, ground, and vehicle assets");
       const loader = new T.TextureLoader();
       const gltfLoader = new GLTFLoader();
-      const [earth, plants, vehicleModel] = await Promise.all([
+      const rgbeLoader = new RGBELoader();
+      const [earth, plants, vehicleModel, hdrEnv] = await Promise.all([
         loader.loadAsync("./assets/earth.png"),
         loader.loadAsync("./assets/plants.png"),
         gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb"),
+        rgbeLoader.loadAsync("./assets/env/sky_1k.hdr").catch(() => undefined),
         loadSurfaceMaps(),
         loadMudMaps(),
+        loadRockMaps(),
       ]);
       await document.fonts.ready;
       await stage(35, "Generating the mountain trails");
       d = new Drive();
       await stage(50, "Building the forest and vehicle");
-      game = view(renderer, d, earth, plants, signal, vehicleModel.scene);
+      game = view(
+        renderer,
+        d,
+        earth,
+        plants,
+        signal,
+        vehicleModel.scene,
+        hdrEnv,
+      );
       map = navigation(hud, game.base, d, toggleMap, signal, notify);
       game.quality(prefs.quality === 0 ? autoQuality : prefs.quality - 1);
       syncWeather();
@@ -598,6 +646,7 @@ function loop(now: number) {
     delta = Math.min(raw, 0.15);
   last = now;
   syncWeather(delta);
+  syncDay(delta);
   if (prefs.quality === 0 && raw < 0.25) {
     autoBudgetTime += raw;
     autoBudgetFrames++;
@@ -772,6 +821,8 @@ function blur() {
 window.addEventListener("blur", blur, { signal });
 window.addEventListener("focus", syncCursor, { signal });
 document.addEventListener("fullscreenchange", syncCursor, { signal });
+document.addEventListener("pointerlockchange", syncCursor, { signal });
+document.addEventListener("pointerlockerror", syncCursor, { signal });
 document.addEventListener(
   "visibilitychange",
   () => {

@@ -25,26 +25,44 @@ export function createShifter(
     position = "",
     previousX = 0,
     previousY = 0,
+    hasPosition = false,
+    skipDelta = false;
+  const resetTracking = () => {
     hasPosition = false;
-  window.addEventListener(
-    "resize",
-    () => {
-      hasPosition = false;
-    },
-    { signal },
-  );
+    skipDelta = true;
+  };
+  window.addEventListener("resize", resetTracking, { signal });
+  document.addEventListener("pointerlockchange", resetTracking, { signal });
+  document.addEventListener("pointerlockerror", resetTracking, { signal });
   window.addEventListener(
     "pointermove",
     (e) => {
-      const dx = hasPosition ? e.clientX - previousX : 0,
-        dy = hasPosition ? e.clientY - previousY : 0;
-      previousX = e.clientX;
-      previousY = e.clientY;
-      hasPosition = true;
+      const locked = !!document.pointerLockElement;
+      const dx = locked
+        ? skipDelta
+          ? 0
+          : e.movementX
+        : hasPosition
+          ? e.clientX - previousX
+          : 0;
+      const dy = locked
+        ? skipDelta
+          ? 0
+          : e.movementY
+        : hasPosition
+          ? e.clientY - previousY
+          : 0;
+      skipDelta = false;
+      if (!locked) {
+        previousX = e.clientX;
+        previousY = e.clientY;
+        hasPosition = true;
+      }
       const d = drive();
       if (!d?.selecting) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (dx === 0 && dy === 0) return;
       d.selector.move(dx, dy, d.speed <= 1);
     },
     { signal, capture: true, passive: false },

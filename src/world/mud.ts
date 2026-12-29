@@ -22,6 +22,9 @@ export async function loadMudMaps() {
 
 const NEUTRAL = 180;
 const CELL = 0.2;
+// Configurable mud trench persistence & gradual recovery durations (seconds).
+export const MUD_HOLD_SECONDS = 180;
+export const MUD_RECOVER_SECONDS = 420;
 
 export type MudBedState = {
   def: (typeof mudBeds)[number];
@@ -29,13 +32,19 @@ export type MudBedState = {
   nx: number;
   nz: number;
   data: Uint8Array;
+  baseline: Uint8Array;
+  touchTime: Float32Array;
+  recoveryCredit: Float32Array;
   tex: T.DataTexture;
   mat: T.MeshStandardMaterial;
+  active: boolean;
 };
 
 export function mudSystem(scene: T.Scene) {
   const wetUniform = { value: 0 };
   const beds: MudBedState[] = [];
+  let mudClock = 0;
+  let recoverAccum = 0;
   const prevPoints = [
     new T.Vector3(),
     new T.Vector3(),
@@ -62,6 +71,9 @@ export function mudSystem(scene: T.Scene) {
         data[j * nx + i] = clamp(Math.round(NEUTRAL - preRut + clod), 40, 235);
       }
     }
+
+    const baseline = new Uint8Array(data);
+    const touchTime = new Float32Array(nx * nz).fill(-1);
 
     const tex = new T.DataTexture(
       data,
@@ -94,9 +106,9 @@ export function mudSystem(scene: T.Scene) {
 
     const mat = new T.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.52,
-      metalness: 0.02,
-      envMapIntensity: 0.9,
+      roughness: 0.68,
+      metalness: 0.01,
+      envMapIntensity: 0.58,
       transparent: true,
       depthWrite: true,
     });
@@ -163,7 +175,7 @@ export function mudSystem(scene: T.Scene) {
             float rMap = texture2D(mudRough, vMudWorld.xz * 0.42).g;
             float dR = texture2D(mudDeform, vMudDeformUv).r;
             float rRut = clamp((${(NEUTRAL / 255).toFixed(4)} - dR) * 2.4, 0.0, 1.0);
-            roughnessFactor = mix(clamp(rMap, 0.38, 0.82), 0.15, clamp(rRut * 0.82 + mudWet * 0.32, 0.0, 0.92));`,
+            roughnessFactor = mix(clamp(rMap, 0.52, 0.88), 0.30, clamp(rRut * 0.72 + mudWet * 0.25, 0.0, 0.85));`,
           )
           .replace(
             "#include <normal_fragment_maps>",
@@ -186,7 +198,19 @@ export function mudSystem(scene: T.Scene) {
     mesh.position.set(def.x, 0, def.z);
     mesh.receiveShadow = true;
     scene.add(mesh);
-    beds.push({ def, mesh, nx, nz, data, tex, mat });
+    beds.push({
+      def,
+      mesh,
+      nx,
+      nz,
+      data,
+      baseline,
+      touchTime,
+      recoveryCredit: new Float32Array(nx * nz),
+      tex,
+      mat,
+      active: false,
+    });
   }
 
   function stampPoint(
@@ -223,21 +247,28 @@ export function mudSystem(scene: T.Scene) {
         const r = Math.hypot(dx, dz);
         const idx = iz * b.nx + ix;
         const cur = b.data[idx];
-        if (r < 0.36) {
-          const f = 1 - r / 0.36;
+        if (r < 0.38) {
+          const f = 1 - r / 0.38;
           const next = Math.round(cur + (targetSink - cur) * rate * f);
+          b.touchTime[idx] = mudClock;
+          b.recoveryCredit[idx] = 0;
+          b.active = true;
           if (next < cur) {
             b.data[idx] = Math.max(18, next);
             dirty = true;
           }
-        } else if (r < 0.72) {
-          // Displace mud upward into lateral/edge berms around the tire patch
-          const berm = Math.min(240, NEUTRAL + 42);
+        } else if (r < 0.74 && cur >= NEUTRAL - 6) {
+          // Displace mud upward ONLY onto undisturbed outer cells so passing
+          // tires never refill the trench carved directly behind them.
+          const berm = Math.min(238, NEUTRAL + 38);
           if (cur < berm) {
-            const f = (1 - (r - 0.36) / 0.36) * 0.35;
+            const f = (1 - (r - 0.38) / 0.36) * 0.35;
             const next = Math.round(cur + (berm - cur) * rate * f);
             if (next > cur) {
               b.data[idx] = next;
+              b.touchTime[idx] = mudClock;
+              b.recoveryCredit[idx] = 0;
+              b.active = true;
               dirty = true;
             }
           }
@@ -277,39 +308,78 @@ export function mudSystem(scene: T.Scene) {
     rutAt,
     update(d: Drive, dt: number, wet: number) {
       wetUniform.value = wet;
+      mudClock += dt;
+      recoverAccum += dt;
+      const doRecover = recoverAccum >= 0.5;
+      const recDt = doRecover ? recoverAccum : 0;
+      if (doRecover) recoverAccum = 0;
       const px = d.position.x,
         pz = d.position.z;
 
       for (const b of beds) {
         const dist = Math.hypot(px - b.def.x, pz - b.def.z);
         b.mesh.visible = dist < 240;
-        if (dist > 60) continue;
-
         let dirty = false;
-        for (let wi = 0; wi < d.wheels.length; wi++) {
-          const w = d.wheels[wi];
-          if (!w.contact) continue;
-          const prev = prevPoints[wi];
-          if (hasPrev[wi] && !d.justReset) {
-            const distMoved = Math.hypot(
-              w.point.x - prev.x,
-              w.point.z - prev.z,
-            );
-            const steps = clamp(Math.ceil(distMoved / 0.14), 1, 8);
-            const movingOrSpinning = distMoved > 0.004 || w.slip > 0.08;
-            if (movingOrSpinning) {
-              for (let s = 1; s <= steps; s++) {
-                const f = s / steps;
-                const sx = prev.x + (w.point.x - prev.x) * f;
-                const sz = prev.z + (w.point.z - prev.z) * f;
-                if (stampPoint(b, sx, sz, w.sink, w.slip, dt / steps))
-                  dirty = true;
+
+        if (dist <= 60) {
+          for (let wi = 0; wi < d.wheels.length; wi++) {
+            const w = d.wheels[wi];
+            if (!w.contact) continue;
+            const prev = prevPoints[wi];
+            if (hasPrev[wi] && !d.justReset) {
+              const distMoved = Math.hypot(
+                w.point.x - prev.x,
+                w.point.z - prev.z,
+              );
+              const steps = clamp(Math.ceil(distMoved / 0.14), 1, 8);
+              const movingOrSpinning = distMoved > 0.004 || w.slip > 0.08;
+              if (movingOrSpinning) {
+                for (let s = 1; s <= steps; s++) {
+                  const f = s / steps;
+                  const sx = prev.x + (w.point.x - prev.x) * f;
+                  const sz = prev.z + (w.point.z - prev.z) * f;
+                  if (stampPoint(b, sx, sz, w.sink, w.slip, dt / steps))
+                    dirty = true;
+                }
               }
+            } else {
+              if (stampPoint(b, w.point.x, w.point.z, w.sink, w.slip, dt))
+                dirty = true;
             }
-          } else {
-            if (stampPoint(b, w.point.x, w.point.z, w.sink, w.slip, dt))
-              dirty = true;
           }
+        }
+
+        // Delayed gradual mud recovery (only for cells untouched > MUD_HOLD_SECONDS)
+        if (doRecover && b.active) {
+          let anyActive = false;
+          for (let idx = 0; idx < b.data.length; idx++) {
+            const tt = b.touchTime[idx];
+            if (tt < 0) continue;
+            const cur = b.data[idx];
+            const base = b.baseline[idx];
+            if (cur === base) {
+              b.touchTime[idx] = -1;
+              continue;
+            }
+            anyActive = true;
+            const age = mudClock - tt;
+            if (age <= MUD_HOLD_SECONDS) continue;
+            const depthRatio = Math.min(1, Math.abs(base - cur) / 140);
+            const dur = MUD_RECOVER_SECONDS * (1 + depthRatio * 0.6);
+            b.recoveryCredit[idx] += (recDt / dur) * 255;
+            const step = Math.floor(b.recoveryCredit[idx]);
+            b.recoveryCredit[idx] -= step;
+            const next =
+              cur < base
+                ? Math.min(base, cur + step)
+                : Math.max(base, cur - step);
+            if (next !== cur) {
+              b.data[idx] = next;
+              dirty = true;
+              if (next === base) b.touchTime[idx] = -1;
+            }
+          }
+          b.active = anyActive;
         }
         if (dirty) b.tex.needsUpdate = true;
       }

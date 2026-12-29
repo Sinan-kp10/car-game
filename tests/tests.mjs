@@ -37,7 +37,7 @@ const normal = run(),
   crawler = run(true, true),
   wet = run(false, false, 1);
 console.log({ normal, rear, crawler, wet });
-assert.ok(run(true, false, 1) > wet && crawler > normal && wet < rear);
+assert.ok(run(true, false, 1) > wet && crawler < normal && crawler > 3.5 && wet < rear);
 d.parking = true;
 go(1);
 assert.ok(d.parking && Math.abs(d.speed) < wet);

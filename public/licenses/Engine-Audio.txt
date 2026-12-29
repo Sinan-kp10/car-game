@@ -1,0 +1,13 @@
+TrailForge recorded engine audio
+
+idle.wav, low.wav, low_mid.wav, mid.wav, mid_high.wav, high.wav
+Restored unchanged from the existing project Git history.
+Source identified by the original integration: Racing car engine sound loops,
+by domasx2, CC0 1.0.
+https://opengameart.org/content/racing-car-engine-sound-loops
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Runtime processing: DC removal, loop-seam overlap, bounded level normalization,
+adjacent-band crossfades and limited playback-rate adjustment. No new audio
+was downloaded. The former Wrangler and construction-vehicle idle excerpts
+are no longer used or distributed.

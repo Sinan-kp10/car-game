@@ -1,9 +1,9 @@
-import { bends, sites, pass, region } from "../world/valley.ts";
+import { bends, pass, region } from "../world/valley.ts";
 import { trials } from "../world/trials";
 import { Guide, distanceXZ, junctions } from "./gps.ts";
-import { trails, bridges } from "../world/network.ts";
-import { half, projection, type Point } from "./atlas";
-import { size, clamp, stream } from "../world/map";
+import { trails, bridges, highlandSummit } from "../world/network.ts";
+import { size, half, projection, type Point } from "./atlas";
+import { clamp, stream, mudZones, rockZones } from "../world/map";
 import { spawn, type Drive } from "../vehicle/drive";
 import {
   createElement,
@@ -15,6 +15,8 @@ import {
 } from "lucide";
 import "./navigation.css";
 const landmarks: [number, number, string][] = [
+  [-280, -410, "HIGHLAND PASS ENTRANCE"],
+  [170, -960, "HIGHLAND VIEWPOINT"],
   [-247, -351, "▲ CROWN SUMMIT"],
   [-305, 199, "LOG CAMP"],
   [278, 263, "TEST YARD"],
@@ -63,7 +65,7 @@ export function navigation(
   };
   const destinations = document.createElement("select");
   destinations.setAttribute("aria-label", "Navigate to landmark");
-  const stops = [...sites, ...landmarks];
+  const stops = landmarks;
   destinations.add(new Option("Choose destination", ""));
   stops.forEach((a, i) => destinations.add(new Option(a[2], String(i))));
   get("#mapActions").prepend(destinations);
@@ -75,21 +77,56 @@ export function navigation(
     destinations.value = "";
     draw(true);
   };
+  // Dynamically compute playable world bounds from all routes & terrain zones
+  // so future map expansions automatically frame tightly without empty void.
+  const pad = 34;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  const include = (x: number, z: number) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  };
+  for (const t of trails) for (const p of t.points) include(p.x, p.z);
+  for (const z of mudZones) {
+    include(z.x - z.rx, z.z - z.rz);
+    include(z.x + z.rx, z.z + z.rz);
+  }
+  for (const z of rockZones) {
+    include(z.x - z.rx, z.z - z.rz);
+    include(z.x + z.rx, z.z + z.rz);
+  }
+  include(highlandSummit.x - 24, highlandSummit.z - 22);
+  include(highlandSummit.x + 24, highlandSummit.z + 22);
+  include(spawn.x, spawn.z);
+  const bounds = {
+    minX: minX - pad,
+    maxX: maxX + pad,
+    minZ: minZ - pad,
+    maxZ: maxZ + pad,
+    cx: (minX + maxX) * 0.5,
+    cz: (minZ + maxZ) * 0.5,
+    w: maxX - minX + pad * 2,
+    h: maxZ - minZ + pad * 2,
+  };
   const full = panel.querySelector("canvas")!,
     small = mini.querySelector("canvas")!;
   let waypoint: Point | undefined,
-    center = { x: 0, z: 0 },
+    center = { x: bounds.cx, z: bounds.cz },
     zoom = 1,
     drag:
       | { id: number; x: number; y: number; origin: Point; moved: boolean }
       | undefined;
   const reset = () => {
-    center = { x: 0, z: 0 };
+    center = { x: bounds.cx, z: bounds.cz };
     zoom = 1;
     draw(true);
   };
   action("Center vehicle", LocateFixed, () => {
-    zoom = Math.max(zoom, 6);
+    zoom = Math.max(zoom, 4);
     center = { x: d.position.x, z: d.position.z };
     draw(true);
   });
@@ -103,7 +140,8 @@ export function navigation(
   function dimensions() {
     const width = full.clientWidth,
       height = full.clientHeight,
-      scale = Math.min(width / size, height / size) * zoom * 0.94;
+      scale =
+        Math.min((width * 0.94) / bounds.w, (height * 0.94) / bounds.h) * zoom;
     return {
       ...projection(center, width, height, scale),
       scale,
@@ -217,20 +255,14 @@ export function navigation(
           text(t, { x, z }, "#ffe7b2", -10 * unit);
     }
     if (big) {
-      if (zoom < 2.5) {
-        for (const [z, t] of [
-          [0, "HIGHLAND FOREST"],
-          [830, "VALLEY PASS"],
-          [1550, "ORCHARD FIELDS"],
-          [2040, "CEDAR VALE"],
+      if (zoom < 2.1) {
+        for (const [x, z, t] of [
+          [0, -712, "HIGHLAND PASS"],
+          [0, 30, "HIGHLAND FOREST"],
+          [260, 260, "TEST YARD"],
         ] as const)
-          text(t, { x: 0, z });
+          text(t, { x, z });
       } else {
-        for (const [x, z, t] of sites)
-          if (zoom > 4 || z < 2000 || t === "CEDAR VALE")
-            text(t, { x, z }, "#fff2c1", -12 * unit);
-        for (const [i, b] of bends.entries())
-          text("0" + (i + 1), pass[b.mid], "#ffc963");
         for (const [x, z, t] of landmarks)
           text(t, { x, z }, "#fff0cf", -10 * unit);
         for (const { x } of bridges)
@@ -346,7 +378,10 @@ export function navigation(
     c.restore();
   }
   function move(p: Point) {
-    center = { x: clamp(p.x, -half, half), z: clamp(p.z, -half, half) };
+    center = {
+      x: clamp(p.x, bounds.minX, bounds.maxX),
+      z: clamp(p.z, bounds.minZ, bounds.maxZ),
+    };
     draw(true);
   }
   full.addEventListener(
@@ -386,7 +421,12 @@ export function navigation(
     if (!drag || drag.id !== e.pointerId) return;
     if (!drag.moved) {
       const p = dimensions().point(e.offsetX, e.offsetY);
-      if (Math.abs(p.x) <= 422 && p.z >= -422 && p.z <= 422) {
+      if (
+        p.x >= bounds.minX &&
+        p.x <= bounds.maxX &&
+        p.z >= bounds.minZ &&
+        p.z <= bounds.maxZ
+      ) {
         waypoint = p;
         guide.set(d.position, p);
         draw(true);

@@ -1,5 +1,5 @@
 import { pieces } from "./infrastructure.ts";
-import { park, mudAnnex } from "./network.ts";
+import { park, mudAnnex, rockAnnex, nearest } from "./network.ts";
 import { structures } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -69,87 +69,133 @@ export function populate(
     );
   }
   const dummy = new T.Object3D();
-  for (let X = -448; X < 448; X += 64)
-    for (let Z = -448; Z < 448; Z += 64) {
-      const items: R.ColliderDesc[] = [];
-      chunks.push({ x: X + 32, z: Z + 32, items, live: [] });
-      const lists: T.Matrix4[][] = [[], [], [], [], []];
-      function put(
-        i: number,
-        x: number,
-        y: number,
-        z: number,
-        w: number,
-        h: number,
-        l: number,
-        a: number,
-      ) {
-        if (!visit) return;
-        dummy.position.set(x, y, z);
-        dummy.rotation.set(0, a, 0);
-        dummy.scale.set(w, h, l);
-        dummy.updateMatrix();
-        lists[i].push(dummy.matrix.clone());
-      }
-      for (let j = 0; j < 1400; j++) {
-        const x = X + seed() * 64,
-          z = Z + seed() * 64,
-          { dist, width, r } = route(x, z),
-          y = ground(x, z);
-        if (
-          (z > 344 && Math.abs(x) < 10) ||
-          pads.some(
-            ([cx, cz, , w, l]) =>
-              Math.abs(cx - x) < w + 2 && Math.abs(cz - z) < l + 2,
-          ) ||
-          park(x, z, 2) ||
-          mudAnnex(x, z, 3) ||
-          (Math.abs(z) < 12 && Math.abs(x) > 303 && Math.abs(x) < 335) ||
-          y < 0.16 ||
-          (Math.abs(x) < 4 && Math.abs(z) < 12)
-        )
-          continue;
-        const angle = seed() * Math.PI;
-        if (j < 57) {
+  for (const north of [false, true])
+    for (let X = -448; X < 448; X += 64)
+      for (let Z = north ? -1280 : -448; Z < (north ? -448 : 448); Z += 64) {
+        const items: R.ColliderDesc[] = [];
+        chunks.push({ x: X + 32, z: Z + 32, items, live: [] });
+        const lists: T.Matrix4[][] = [[], [], [], [], []];
+        let clearApproach = false;
+        function put(
+          i: number,
+          x: number,
+          y: number,
+          z: number,
+          w: number,
+          h: number,
+          l: number,
+          a: number,
+        ) {
+          if (!visit || clearApproach) return;
+          dummy.position.set(x, y, z);
+          dummy.rotation.set(0, a, 0);
+          dummy.scale.set(w, h, l);
+          dummy.updateMatrix();
+          lists[i].push(dummy.matrix.clone());
+        }
+        for (let j = 0; j < 1400; j++) {
+          const x = X + seed() * 64,
+            z = Z + seed() * 64,
+            { dist, width, r } = route(x, z, north),
+            y = ground(x, z);
+          const approach = !north && z < -330 ? nearest(x, z) : undefined;
+          clearApproach =
+            (!!approach &&
+              approach.road.name === "Highland Approach" &&
+              approach.dist < approach.road.width + 2.5) ||
+            Math.hypot(x - -280, z - -410) < 8;
           if (
-            dist < width + 1.3 ||
-            seed() < 0.32 + 0.29 * Math.sin(x / 36 + z / 22)
+            (z > 344 && Math.abs(x) < 10) ||
+            pads.some(
+              ([cx, cz, , w, l]) =>
+                Math.abs(cx - x) < w + 2 && Math.abs(cz - z) < l + 2,
+            ) ||
+            // Keep the north cliff viewing cone directly ahead of Highland Viewpoint unobstructed.
+            (x > 95 && x < 265 && z < -962 && z > -1085) ||
+            park(x, z, 2) ||
+            mudAnnex(x, z, 3) ||
+            rockAnnex(x, z, 3) ||
+            (Math.abs(z) < 12 && Math.abs(x) > 303 && Math.abs(x) < 335) ||
+            y < 0.16 ||
+            (Math.abs(x) < 4 && Math.abs(z) < 12)
           )
             continue;
-          const h = 8 + seed() * 14,
-            i = seed() < 0.5 ? 0 : 1;
-          for (let a = 0; a < 3; a++)
-            put(i, x, y - 0.25, z, h * 0.83, h, 1, angle + (a * Math.PI) / 3);
-          items.push(
-            R.ColliderDesc.cylinder(h * 0.32, h * 0.017).setTranslation(
-              x,
-              y + h * 0.29,
-              z,
-            ),
-          );
-        } else if (j < 100) {
-          const on = dist < width;
-          if (on && r >= 3) continue;
-          if (on && (r === 0 || Math.abs(z) > 260 || Math.cos(z * 0.14) < 0.2))
-            continue;
-          const h = on
-            ? 0.09 + seed() * 0.18
-            : dist < width + 3.7
-              ? 0.11 + seed() * 0.45
-              : 0.3 + seed() ** 3 * 3;
-          put(4, x, y, z, h * 1.24, h, h, angle);
-          if (h > 0.17)
-            items.push(
-              R.ColliderDesc.ball(h * 0.89).setTranslation(x, y - 0.15 * h, z),
-            );
-        } else if (dist > width - 0.48 && (dist < 18 || j < 215)) {
-          const i = seed() < 0.26 ? 2 : 3,
-            h = (i === 2 ? 1.98 : 1.06) * (0.42 + seed() * 0.78);
-          for (let a = 0; a < 2; a++)
-            put(i, x, y - 0.055, z, h * 1.18, h, 1, angle + (a * Math.PI) / 2);
+          const angle = seed() * Math.PI;
+          if (j < 57) {
+            if (
+              dist < width + 1.3 ||
+              seed() < 0.32 + 0.29 * Math.sin(x / 36 + z / 22)
+            )
+              continue;
+            const h = 8 + seed() * 14,
+              i = seed() < 0.5 ? 0 : 1;
+            for (let a = 0; a < 3; a++)
+              put(
+                i,
+                x,
+                y - (north ? 1.1 : 0.25),
+                z,
+                h * 0.83,
+                h,
+                1,
+                angle + (a * Math.PI) / 3,
+              );
+            if (!clearApproach)
+              items.push(
+                R.ColliderDesc.cylinder(h * 0.32, h * 0.017).setTranslation(
+                  x,
+                  y + h * 0.29,
+                  z,
+                ),
+              );
+          } else if (j < 100) {
+            const on = dist < width;
+            if (on && r >= 3) continue;
+            if (
+              on &&
+              (r === 0 || Math.abs(z) > 260 || Math.cos(z * 0.14) < 0.2)
+            )
+              continue;
+            const h = on
+              ? 0.09 + seed() * 0.18
+              : dist < width + 3.7
+                ? 0.11 + seed() * 0.45
+                : 0.3 + seed() ** 3 * 3;
+            put(4, x, y - h * (north ? 0.34 : 0.18), z, h * 1.24, h * 0.88, h, angle);
+            if (h > 0.17 && !clearApproach) {
+              const rq = new T.Quaternion().setFromAxisAngle(
+                new T.Vector3(0, 1, 0),
+                angle,
+              );
+              items.push(
+                R.ColliderDesc.roundCuboid(
+                  h * 0.56,
+                  h * 0.36,
+                  h * 0.48,
+                  h * 0.12,
+                )
+                  .setTranslation(x, y + h * 0.24, z)
+                  .setRotation({ x: rq.x, y: rq.y, z: rq.z, w: rq.w })
+                  .setFriction(0.95),
+              );
+            }
+          } else if (dist > width - 0.48 && (dist < 18 || j < 215)) {
+            const i = seed() < 0.26 ? 2 : 3,
+              h = (i === 2 ? 1.98 : 1.06) * (0.42 + seed() * 0.78);
+            for (let a = 0; a < 2; a++)
+              put(
+                i,
+                x,
+                y - 0.055,
+                z,
+                h * 1.18,
+                h,
+                1,
+                angle + (a * Math.PI) / 2,
+              );
+          }
         }
-      }
 
-      visit?.(X, Z, lists);
-    }
+        visit?.(X, Z, lists);
+      }
 }
