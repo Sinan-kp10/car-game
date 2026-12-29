@@ -40,9 +40,9 @@ try {
   await key("f");
   await check("code", "2H");
   assert.equal(await p.locator(".tyre.off").count(), 2);
-  await key("l");
+  await key("g");
   await check("code", "2L");
-  await key("h");
+  await key("l");
   await active("lights", true);
   await key("m");
   await check("mode", "MANUAL");
@@ -55,8 +55,68 @@ try {
   await check("toast", "Handbrake engaged");
   await p.waitForTimeout(220);
   await p.screenshot({ path: "artifacts/hud-active.jpg", quality: 92 });
+  await p.keyboard.down("Space");
+  await active("parking", true);
   await p.keyboard.up("Space");
+  await active("parking", true);
+  await p.keyboard.down("w");
+  await p.waitForTimeout(150);
+  await p.keyboard.up("w");
+  await active("parking", true);
+  await key("Space");
   await active("parking", false);
+  await key("v");
+  await p.waitForSelector("#hud.inside");
+  await key("c");
+  assert(
+    await p.locator("#hud").evaluate((e) => e.classList.contains("inside")),
+  );
+  await key("v");
+  await key("k");
+  await p.waitForSelector(".driving-controls-panel");
+  await click("Close controls");
+  await click("Controls");
+  await key("k");
+  for (const [name, id] of [
+    ["Headlights", "lights"],
+    ["Handbrake", "parking"],
+  ]) {
+    await click(name);
+    await active(id, name === "Handbrake");
+    await click(name);
+    await active(id, name === "Headlights");
+  }
+  for (const name of ["Horn", "Brake"]) {
+    const button = p.getByRole("button", { name, exact: true });
+    await button.hover();
+    await p.mouse.down();
+    await p.waitForFunction(
+      (name) =>
+        document
+          .querySelector('[aria-label="' + name + '"]')
+          .classList.contains("active"),
+      name,
+    );
+    await p.mouse.up();
+    await p.waitForFunction(
+      (name) =>
+        !document
+          .querySelector('[aria-label="' + name + '"]')
+          .classList.contains("active"),
+      name,
+    );
+  }
+  await p.keyboard.down("h");
+  await p.waitForFunction(() =>
+    document.querySelector('[data-action="horn"]').classList.contains("active"),
+  );
+  await p.keyboard.up("h");
+  for (const name of ["Drivetrain", "Range", "Transmission", "Camera"]) {
+    await click(name); await click(name);
+  }
+  await click("Map");
+  await p.waitForSelector("#atlas");
+  await key("Tab");
   for (const g of ["N", "1", "2", "3", "4", "5", "6"]) {
     await key("e");
     await check("gear", g);
@@ -107,9 +167,9 @@ try {
   await check("toast", "Slow down to change direction");
   await check("gear", "N");
   await key("m");
-  await key("l");
+  await key("g");
   await check("range", "HIGH");
-  await key("l");
+  await key("g");
   await check("range", "LOW");
   await key("Escape");
   await click("Resume");
@@ -153,6 +213,15 @@ try {
       }),
     );
     console.log(width, "OK");
+  }
+  for (const [width, height] of [[375, 667], [768, 600], [1920, 1080]]) {
+    await p.setViewportSize({width, height});
+    await click('Controls');
+    await p.waitForSelector('.driving-controls-panel');
+    assert(await p.evaluate(() => [...document.querySelectorAll('.vehicle-controls button, .driving-controls-panel')].every(e => {
+      const r=e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    })));
+    await key('k');
   }
   assert.deepEqual(errors, []);
 } finally {

@@ -225,9 +225,8 @@ export class Drive {
     const speed = (this.speed = vel.dot(front)),
       v = Math.abs(speed);
     this.impact *= 0.95;
-    const W = k.has("KeyW"),
-      S = k.has("KeyS");
-    this.parking = k.has(controls.parking);
+    const W = k.has(controls.accelerate),
+      S = k.has(controls.brake);
     this.shift = Math.max(0, this.shift - dt);
     if (!this.manual && !this.shift) {
       if (S && !W && speed < 0.38) this.change(-1);
@@ -243,7 +242,7 @@ export class Drive {
     // Progressive road-wheel authority; traction, not a hard lateral-g cap,
     // limits cornering. Large parking lock tapers gently to motorway inputs.
     const maxSteer = 0.035 + 0.685 / (1 + (Math.max(0, v - 3) / 9) ** 1.7);
-    const target = (+k.has("KeyA") - +k.has("KeyD")) * maxSteer;
+    const target = (+k.has(controls.left) - +k.has(controls.right)) * maxSteer;
     const rate = 0.8 + 1.6 / (1 + v / 15);
     this.steer += clamp(
       (target - this.steer) * (1 - Math.exp(-dt * 8)),

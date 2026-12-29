@@ -1,5 +1,6 @@
 import { challenges } from "./world/trials";
 import { controls as bind, label } from "./input/bindings";
+import { createDrivingControls, controlsMarkup } from "./ui/controls";
 import { createHud } from "./ui/hud";
 import "./ui/style.css";
 import "./ui/hud.css";
@@ -141,7 +142,7 @@ function toggleMap() {
     cancelAnimationFrame(animation);
     playing = false;
     audio.stop();
-    keys.clear();
+    clearInput();
     stats.hidden = hud.hidden = true;
     el("toast").textContent = "";
     map.show();
@@ -183,8 +184,33 @@ let game: ReturnType<typeof view>,
   busy = false;
 const cluster = createHud(hud, notify);
 const trials = challenges(hud, notify);
+const drivingControls = createDrivingControls(hud, (action, held) => {
+  const code = bind[action];
+  if (held === undefined) activate(code);
+  else {
+    if (!playing && held) return;
+    if (held) pointerKeys.add(code);
+    else pointerKeys.delete(code);
+    syncHeld(code);
+  }
+});
 let timeout = 0;
 const keys = new Set<string>();
+const keyboardKeys = new Set<string>(),
+  pointerKeys = new Set<string>();
+function syncHeld(code: string) {
+  const held = keyboardKeys.has(code) || pointerKeys.has(code);
+  if (held) keys.add(code);
+  else keys.delete(code);
+  if (code === bind.horn)
+    audio?.setHorn(held, prefs.engine * 0.01, !!game?.state.mode);
+}
+function clearInput() {
+  keys.clear();
+  keyboardKeys.clear();
+  pointerKeys.clear();
+  audio?.setHorn(false);
+}
 function notify(msg: string) {
   const toast = el("toast");
   toast.textContent = msg;
@@ -327,29 +353,7 @@ function settings() {
   };
 }
 function controls() {
-  panel(
-    "Controls",
-    [
-      ["Accelerate / brake & reverse", "W / S"],
-      ["Steer", "A / D"],
-      ["Handbrake", label(bind.parking)],
-      ["Gear down / up in manual", label(bind.down) + " / " + label(bind.up)],
-      ["Auto / manual", label(bind.manual)],
-      ["2WD / 4WD", label(bind.drive)],
-      ["Low range", label(bind.range)],
-      ["Headlights", label(bind.lights)],
-      ["Horn (hold)", label(bind.horn)],
-      ["Chase / cockpit", "C"],
-      ["Look around / chase zoom", "Right drag / Scroll"],
-      ["World map", "Tab"],
-      ["Timed trails", "Drive through a flag"],
-      ["Recover vehicle", "R"],
-      ["Pause / resume", "Esc"],
-      ["Performance", "F3"],
-    ]
-      .map(([a, b]) => "<label>" + a + "<kbd>" + b + "</kbd></label>")
-      .join(""),
-  );
+  panel("Controls", controlsMarkup());
 }
 function recover(full = false) {
   audio?.setHorn(false);
@@ -361,7 +365,7 @@ function recover(full = false) {
   map.relocate(full);
   acc = 0;
   Object.assign(game.state, { snap: true, pitch: 0.234, orbit: 0 });
-  keys.clear();
+  clearInput();
   notify(full ? "Drive restarted" : "VEHICLE RECOVERED");
 }
 function showMenu(pause: boolean) {
@@ -370,7 +374,7 @@ function showMenu(pause: boolean) {
   paused = pause;
   playing = false;
   audio?.stop();
-  keys.clear();
+  clearInput();
   stats.hidden = hud.hidden = true;
   el("toast").textContent = "";
   el("art").hidden = pause;
@@ -535,6 +539,7 @@ function loop(now: number) {
   );
   hud.classList.toggle("inside", !!game.state.mode);
   cluster(d);
+  drivingControls.update(d, !!game.state.mode, !!audio?.hornHeld);
   map.tick(now);
   trials.tick(d, delta);
   frames++;
@@ -576,89 +581,100 @@ function loop(now: number) {
   }
   animation = requestAnimationFrame(loop);
 }
+function activate(k: string) {
+  if (!playing) return;
+  switch (k) {
+    case bind.parking:
+      d.parking = !d.parking;
+      break;
+    case bind.panel:
+      drivingControls.toggle();
+      break;
+    case bind.map:
+      toggleMap();
+      break;
+    case bind.manual:
+      prefs.manual = !d.manual;
+      save();
+      notify(d.manual ? "Manual transmission" : "Automatic transmission");
+      break;
+    case bind.drive:
+      d.four = !d.four;
+      notify(d.four ? "4WD engaged" : "2WD engaged");
+      break;
+    case bind.range:
+      d.low = !d.low;
+      notify(d.low ? "Low range engaged" : "High range engaged");
+      break;
+    case bind.lights:
+      d.lights = !d.lights;
+      notify(d.lights ? "Headlights on" : "Headlights off");
+      break;
+    case bind.recover:
+      recover();
+      break;
+    case bind.down:
+    case bind.up:
+      if (d.manual) {
+        const reason = d.change(d.gear + (k === bind.down ? -1 : 1));
+        notify(
+          reason ??
+            (d.gear < 0 ? "Reverse" : d.gear ? "Gear " + d.gear : "Neutral"),
+        );
+      } else notify("Press " + label(bind.manual) + " for manual shifting");
+      break;
+    case bind.camera:
+      game.state.mode = (game.state.mode + 1) % 2;
+      if (audio?.hornHeld)
+        audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
+      Object.assign(game.state, { snap: true, orbit: 0, pitch: 0.234 });
+      notify(["Chase camera", "Cockpit camera"][game.state.mode]);
+      break;
+    case bind.debug:
+      debug = !debug;
+      elapsed = 0;
+      frames = 0;
+      break;
+  }
+}
 window.addEventListener(
   "keydown",
   (e) => {
     const k = e.code;
     if (
-      (k === "Tab" && (playing || map?.open)) ||
-      (k === "Escape" && map?.open)
+      (k === bind.map && (playing || map?.open)) ||
+      (k === bind.pause && map?.open)
     ) {
       e.preventDefault();
       if (!e.repeat) toggleMap();
       return;
     }
-    if (k === "Escape" && !e.repeat) {
+    if (k === bind.pause && !e.repeat) {
       if (!modal.hidden) close();
       else if (playing) showMenu(true);
       else if (paused) start();
       return;
     }
     if (!playing) return;
-    if (k === bind.parking || k === "F3") e.preventDefault();
-    keys.add(k);
-    if (e.repeat) return;
-    switch (k) {
-      case bind.horn:
-        audio?.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
-        break;
-      case bind.manual:
-        prefs.manual = !d.manual;
-        save();
-        notify(d.manual ? "Manual transmission" : "Automatic transmission");
-        break;
-      case bind.drive:
-        d.four = !d.four;
-        notify(d.four ? "4WD engaged" : "2WD engaged");
-        break;
-      case bind.range:
-        d.low = !d.low;
-        notify(d.low ? "Low range engaged" : "High range engaged");
-        break;
-      case bind.lights:
-        d.lights = !d.lights;
-        notify(d.lights ? "Headlights on" : "Headlights off");
-        break;
-      case "KeyR":
-        recover();
-        break;
-      case bind.down:
-      case bind.up:
-        if (d.manual) {
-          const reason = d.change(d.gear + (k === bind.down ? -1 : 1));
-          notify(
-            reason ??
-              (d.gear < 0 ? "Reverse" : d.gear ? "Gear " + d.gear : "Neutral"),
-          );
-        } else notify("Press " + label(bind.manual) + " for manual shifting");
-        break;
-      case "KeyC":
-        game.state.mode = (game.state.mode + 1) % 2;
-        if (audio?.hornHeld)
-          audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
-        Object.assign(game.state, { snap: true, orbit: 0, pitch: 0.234 });
-        notify(["Chase camera", "Cockpit camera"][game.state.mode]);
-        break;
-      case "F3":
-        debug = !debug;
-        elapsed = 0;
-        frames = 0;
-        break;
-    }
+    if ((Object.values(bind) as string[]).includes(k)) e.preventDefault();
+    if (e.repeat || keyboardKeys.has(k)) return;
+    keyboardKeys.add(k);
+    syncHeld(k);
+    activate(k);
   },
   { signal },
 );
 window.addEventListener(
   "keyup",
   (e) => {
-    keys.delete(e.code);
-    if (e.code === bind.horn) audio?.setHorn(false);
+    keyboardKeys.delete(e.code);
+    syncHeld(e.code);
   },
   { signal },
 );
 function blur() {
   endDrag();
-  keys.clear();
+  clearInput();
   if (playing) showMenu(true);
 }
 window.addEventListener("blur", blur, { signal });

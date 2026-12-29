@@ -106,6 +106,7 @@ for (const dir of [1, -1]) {
     }
     if (d.speed < speed && speed > 0) keys.add("KeyW");
     if (d.speed > speed + 0.8) keys.add("KeyS");
+    d.parking = keys.delete("Space");
     d.tick(keys);
   }
   console.log("encounters", encounters, "time", d.traffic?.clock);
