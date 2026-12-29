@@ -44,7 +44,14 @@ export function view(
   const upAxis = new V(0, 1, 0),
     shadowCenter = new V();
   const shadowRotation = new T.Quaternion(),
-    bodyAngles = new T.Euler(0, 0, 0, "YXZ");
+    bodyAngles = new T.Euler(0, 0, 0, "YXZ"),
+    camRear = new V(),
+    camTarget = new V(),
+    camOffset = new V(),
+    camDesired = new V(),
+    camRayVec = new V(),
+    camRayDir = new V(),
+    camRay = new R.Ray(new V(), new V());
   let lastSpeed = 0;
   let lastMode = -1;
 
@@ -591,12 +598,12 @@ export function view(
     rockWet.value = d.wet;
     rocks.sync(p);
     mud.update(d, dt, d.wet);
-    const rear = new V(0, 0, 1).applyQuaternion(car.quaternion),
+    const rear = camRear.set(0, 0, 1).applyQuaternion(car.quaternion),
       yaw = Math.atan2(rear.x, rear.z);
     heading +=
       Math.atan2(Math.sin(yaw - heading), Math.cos(yaw - heading)) *
       (state.snap ? 1 : 1 - Math.exp(-dt * 6));
-    const target = p.clone().add(new V(0, 0.53, 0));
+    const target = camTarget.set(p.x, p.y + 0.53, p.z);
     if (state.mode !== lastMode) {
       lastMode = state.mode;
 
@@ -632,17 +639,21 @@ export function view(
         state.orbit *= Math.exp(-dt * 2);
         state.pitch += (0.234 - state.pitch) * blend;
       }
-      const offset = new V().setFromSphericalCoords(
+      const offset = camOffset.setFromSphericalCoords(
         7.64 * state.zoom + Math.min(1, Math.abs(d.speed) * 0.048),
         Math.PI / 2 - state.pitch - rear.y * 0.64,
         heading + state.orbit,
       );
-      const desired = target.clone().add(offset);
+      const desired = camDesired.copy(target).add(offset);
       camera.position.lerp(desired, state.snap ? 1 : 1 - Math.exp(-dt * 13));
-      const ray = camera.position.clone().sub(target);
+      const ray = camRayVec.copy(camera.position).sub(target);
+      const rayLen = ray.length();
+      if (rayLen > 0.0001) camRayDir.copy(ray).divideScalar(rayLen);
+      Object.assign(camRay.origin, target);
+      Object.assign(camRay.dir, camRayDir);
       const hit = d.world.castRay(
-        new R.Ray(target, ray.clone().normalize()),
-        ray.length(),
+        camRay,
+        rayLen,
         true,
         undefined,
         undefined,

@@ -9,7 +9,7 @@ export const rockMaps: Record<string, T.Texture> = {};
 export async function loadRockMaps() {
   const loader = new T.TextureLoader();
   await Promise.all(
-    (["Diffuse", "nor_gl", "Rough", "AO", "Displacement"] as const).map(
+    (["Diffuse", "nor_gl", "Rough", "AO"] as const).map(
       async (name) => {
         const tex = await loader.loadAsync(`./assets/pbr/rock/${name}.jpg`);
         tex.wrapS = tex.wrapT = T.RepeatWrapping;
@@ -603,7 +603,7 @@ export function generateRockSpecs(): {
       }
     }
   }
-  // Large half-road dodge boulders (leave ~3.4-3.9m clear driving path)
+  // Large half-road dodge boulders placed along trail margins (~3.8m clear passage)
   for (const [bx, bz, side] of [
     [-82, -520, 1],
     [14, -664, -1],
@@ -613,44 +613,64 @@ export function generateRockSpecs(): {
     [48, -904, -1],
   ] as const) {
     if (mudBedAt(bx, bz) || onBridgeClear(bx, bz)) continue;
-    place(4, bx, bz + side * 2.05, 1.45, 1.55 + rng() * 0.35, 1.35, rng() * Math.PI, 0.36);
+    place(4, bx, bz + side * 2.45, 1.35, 1.45 + rng() * 0.3, 1.25, rng() * Math.PI, 0.38);
   }
-  // Three natural narrow rock squeeze passages along Highland Pass
+  // Three natural narrow rock squeeze passages along Highland Pass (clear gap > 3.2m)
   for (const [sx, sz] of [
     [52, -664],
     [-18, -808],
     [-75, -904],
   ] as const) {
-    place(4, sx, sz - 3.15, 1.45, 1.45, 1.65, rng() * Math.PI, 0.38);
-    place(4, sx, sz + 3.15, 1.45, 1.55, 1.65, rng() * Math.PI, 0.38);
+    place(4, sx, sz - 3.25, 1.4, 1.45, 1.55, rng() * Math.PI, 0.38);
+    place(4, sx, sz + 3.25, 1.4, 1.55, 1.55, rng() * Math.PI, 0.38);
   }
-  // Mixed mud-and-rock challenges: protruding boulders anchored on compacted sub-base
-  // emerging right out of the 3 Highland deformable MudBeds (never floating).
-  for (const [mx, mz, span, count] of [
-    [-25, -616, 46, 10],
-    [25, -760, 52, 12],
-    [-38, -856, 44, 11],
+  // Mixed mud-and-rock challenges inside the 3 Highland deformable MudBeds:
+  // - Small/medium partially embedded stones inside the driving lane (no blocking boulders!).
+  // - Larger framing boulders placed strictly along the outer mud banks (>= 3.6m clear lane).
+  for (const [mx, mz, span, innerCount, edgeCount] of [
+    [-25, -616, 46, 12, 6],
+    [25, -760, 52, 14, 6],
+    [-38, -856, 44, 12, 6],
   ] as const) {
-    for (let k = 0; k < count; k++) {
+    for (let k = 0; k < innerCount; k++) {
       const rx = mx + (rng() - 0.5) * span;
-      const rz = mz + (rng() - 0.5) * 4.4;
+      const rz = mz + (rng() - 0.5) * 3.8;
       const bed = mudBedAt(rx, rz);
       if (!bed) continue;
-      // Sit solidly on the rigid sub-base ground() and poke 0.16..0.38m above the mud top
-      const sy = (bed.depth + 0.16 + rng() * 0.22) / 0.72;
+      // Low/medium submerged stones sit on the rigid sub-base & poke modestly into soft mud
+      const sy = Math.min(bed.depth * 0.85, 0.24 + rng() * 0.22) / 0.72;
       place(
-        rng() < 0.5 ? 0 : 1,
+        rng() < 0.6 ? 3 : 1,
         rx,
         rz,
-        0.95 + rng() * 0.55,
+        0.58 + rng() * 0.34,
         sy,
-        0.88 + rng() * 0.45,
+        0.54 + rng() * 0.3,
         rng() * Math.PI * 2,
-        0.12,
+        sy * 0.32,
+      );
+    }
+    for (let k = 0; k < edgeCount; k++) {
+      const side = k % 2 === 0 ? 1 : -1;
+      const rx = mx + (rng() - 0.5) * span;
+      const rz = mz + side * (2.85 + rng() * 0.85);
+      if (onBridgeClear(rx, rz)) continue;
+      const bed = mudBedAt(rx, rz);
+      const baseH = bed ? bed.depth : 0;
+      const sy = (baseH + 0.55 + rng() * 0.45) / 0.72;
+      place(
+        4,
+        rx,
+        rz,
+        0.95 + rng() * 0.4,
+        sy,
+        0.9 + rng() * 0.35,
+        rng() * Math.PI * 2,
+        0.24,
       );
     }
   }
-  // Submerged & emerging rocks inside Highland water crossings and rocky hairpin bends
+  // Low submerged & partially emerging stones inside Highland water crossings and hairpins
   for (const [wx, wz, cnt] of [
     [0, -568, 4],
     [68, -664, 4],
@@ -661,18 +681,18 @@ export function generateRockSpecs(): {
   ] as const) {
     for (let k = 0; k < cnt; k++) {
       const rx = wx + (rng() - 0.5) * 4.4;
-      const rz = wz + (rng() - 0.5) * 4.8;
+      const rz = wz + (rng() - 0.5) * 4.6;
       if (onBridgeClear(rx, rz)) continue;
-      const sy = (0.18 + rng() * 0.24) / 0.7;
+      const sy = (0.14 + rng() * 0.16) / 0.7;
       place(
-        rng() < 0.5 ? 1 : 3,
+        rng() < 0.55 ? 1 : 3,
         rx,
         rz,
-        0.82 + rng() * 0.48,
+        0.72 + rng() * 0.38,
         sy,
-        0.78 + rng() * 0.42,
+        0.68 + rng() * 0.36,
         rng() * Math.PI * 2,
-        sy * 0.34,
+        sy * 0.38,
       );
     }
   }

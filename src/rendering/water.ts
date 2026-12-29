@@ -19,7 +19,9 @@ export function waterSurface(earth: T.Texture) {
     sunDirU = { value: new T.Vector3(-0.6, 0.6, 0.3).normalize() },
     sunColorU = { value: new T.Color(0xfff4d6) },
     skyTopU = { value: new T.Color(0x3a6fa8) },
-    skyHorizU = { value: new T.Color(0xc8d8e6) };
+    skyHorizU = { value: new T.Color(0xc8d8e6) },
+    cloudSkyColor = new T.Color(0x5d6a75),
+    nightSkyColor = new T.Color(0x0b1630);
   const wakes = {
     value: Array.from({ length: 8 }, () => new T.Vector4(0, 0, 0, -10)),
   };
@@ -154,8 +156,8 @@ export function waterSurface(earth: T.Texture) {
         skyHorizU.value.copy(env.fogColor);
         skyTopU.value
           .setHex(0x1f5ca8)
-          .lerp(new T.Color(0x5d6a75), env.cloud * 0.72)
-          .lerp(new T.Color(0x0b1630), env.night);
+          .lerp(cloudSkyColor, env.cloud * 0.72)
+          .lerp(nightSkyColor, env.night);
       }
       for (let i = 0; i < 4; i++) {
         const w = wheels[i];
