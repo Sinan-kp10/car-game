@@ -1,4 +1,5 @@
 import { loadSurfaceMaps } from "./rendering/surfaces";
+import { loadMudMaps } from "./world/mud";
 import { challenges } from "./world/trials";
 import { controls as bind } from "./input/bindings";
 import { createDrivingControls, controlsMarkup } from "./ui/controls";
@@ -155,6 +156,13 @@ function toggleMap() {
     el("toast").textContent = "";
     map.show();
   }
+  syncCursor();
+}
+function syncCursor() {
+  const controlsOpen =
+    document.getElementById("driving-controls-panel")?.hidden === false;
+  const hide = playing && modal.hidden && !controlsOpen && !map?.open;
+  document.body.classList.toggle("cursor-hidden", hide);
 }
 const el = (id: string) => document.getElementById(id)!;
 const menu = el("menu"),
@@ -213,7 +221,7 @@ let game: ReturnType<typeof view>,
 const cluster = createHud(hud, notify);
 const shifter = createShifter(hud, () => d, signal);
 const trials = challenges(hud, notify);
-const drivingControls = createDrivingControls(hud);
+const drivingControls = createDrivingControls(hud, syncCursor);
 let timeout = 0;
 const keys = new Set<string>();
 const keyboardKeys = new Set<string>();
@@ -300,10 +308,12 @@ document.querySelector("#where i")!.replaceWith(createElement(MapPin));
 function close() {
   modal.hidden = true;
   menu.inert = false;
+  syncCursor();
 }
 function panel(title: string, body: string) {
   menu.inert = true;
   modal.hidden = false;
+  syncCursor();
   modal.innerHTML =
     "<article><h2>" +
     title +
@@ -395,6 +405,7 @@ function showMenu(pause: boolean) {
   cancelAnimationFrame(animation);
   paused = pause;
   playing = false;
+  syncCursor();
   audio?.stop();
   clearInput();
   stats.hidden = hud.hidden = true;
@@ -510,6 +521,7 @@ async function start() {
         loader.loadAsync("./assets/plants.png"),
         gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb"),
         loadSurfaceMaps(),
+        loadMudMaps(),
       ]);
       await document.fonts.ready;
       await stage(35, "Generating the mountain trails");
@@ -563,6 +575,7 @@ async function start() {
     playing = true;
     paused = false;
     busy = false;
+    syncCursor();
     last = performance.now();
     frames = elapsed = acc = 0;
     animation = requestAnimationFrame(loop);
@@ -757,6 +770,8 @@ function blur() {
   if (playing) showMenu(true);
 }
 window.addEventListener("blur", blur, { signal });
+window.addEventListener("focus", syncCursor, { signal });
+document.addEventListener("fullscreenchange", syncCursor, { signal });
 document.addEventListener(
   "visibilitychange",
   () => {

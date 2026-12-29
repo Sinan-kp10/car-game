@@ -38,7 +38,26 @@ export class AudioBus {
   bass = this.channel(124, "triangle");
   road = this.channel(800);
   wind = this.channel(390);
-  rain = this.channel(3200);
+  private rainGain = (() => {
+    const g = this.ctx.createGain(),
+      filter = this.ctx.createBiquadFilter();
+    filter.frequency.value = 3200;
+    filter.Q.value = 0.4;
+    filter.connect(g).connect(this.master);
+    g.gain.value = 0;
+    return { g: g.gain, filter };
+  })();
+  private rainSource?: AudioBufferSourceNode;
+  private stopRain(fade = 0.06) {
+    const src = this.rainSource;
+    if (!src) return;
+    this.rainSource = undefined;
+    const t = this.ctx.currentTime;
+    this.rainGain.g.cancelScheduledValues(t);
+    this.rainGain.g.setTargetAtTime(0, t, fade * 0.35);
+    src.stop(t + fade);
+    src.onended = () => src.disconnect();
+  }
   // Persistent dual-diaphragm horn voices: no restart or allocation on repeats.
   hornLow = this.channel(1900, "sawtooth");
   hornHigh = this.channel(2300, "sawtooth");
@@ -87,13 +106,8 @@ export class AudioBus {
   }
   stop() {
     this.setHorn(false);
-    for (const a of [
-      this.motor,
-      this.bass,
-      this.road,
-      this.wind,
-      this.rain,
-    ])
+    this.stopRain(0.05);
+    for (const a of [this.motor, this.bass, this.road, this.wind])
       a.g.setTargetAtTime(0, this.ctx.currentTime, 0.03);
   }
   mix(d: Drive, e: number, a: number, inside: boolean) {
@@ -130,9 +144,25 @@ export class AudioBus {
             }[wheel.kind]
           : 300,
     );
-    set(this.road.g, wheel ? v * 0.34 * e : 0);
+    const squelch =
+      wheel && (wheel.kind === "deep" || wheel.kind === "mud")
+        ? Math.min(0.24, Math.max(v, wheel.slip) * 0.26)
+        : 0;
+    set(this.road.g, wheel ? (v * 0.34 + squelch) * e : 0);
     set(this.wind.g, a * (inside ? 0.42 : 1) * (0.093 + v * 0.36));
-    set(this.rain.g, d.wet * 0.18 * a);
+    if (d.raining > 0.005) {
+      if (!this.rainSource) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noise;
+        src.loop = true;
+        src.connect(this.rainGain.filter);
+        src.start();
+        this.rainSource = src;
+      }
+      set(this.rainGain.g, d.raining * 0.18 * a);
+    } else {
+      this.stopRain(0.06);
+    }
     if (this.gear !== d.gear) {
       this.tone(121, 0.13 * e, 0.17);
       this.gear = d.gear;

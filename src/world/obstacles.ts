@@ -1,5 +1,5 @@
 import { pieces } from "./infrastructure.ts";
-import { park } from "./network.ts";
+import { park, mudAnnex } from "./network.ts";
 import { structures } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -103,6 +103,7 @@ export function populate(
               Math.abs(cx - x) < w + 2 && Math.abs(cz - z) < l + 2,
           ) ||
           park(x, z, 2) ||
+          mudAnnex(x, z, 3) ||
           (Math.abs(z) < 12 && Math.abs(x) > 303 && Math.abs(x) < 335) ||
           y < 0.16 ||
           (Math.abs(x) < 4 && Math.abs(z) < 12)

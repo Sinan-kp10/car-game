@@ -39,9 +39,10 @@ export function waterSurface() {
           "#include <color_fragment>",
           `#include <color_fragment>
         float absorption=1.-exp(-max(depth,0.)*1.5);
-        diffuseColor.rgb=mix(vec3(.17,.27,.22),vec3(.018,.085,.10),absorption);
+        float foam=smoothstep(.09,.0,depth)*(.08+.06*sin(waterPoint.x*3.+waterTime*2.2));
+        diffuseColor.rgb=mix(vec3(.17,.27,.22),vec3(.018,.085,.10),absorption)+vec3(foam);
         float fresnel=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),5.);
-        diffuseColor.a=(mix(.035,.91,absorption)+fresnel*.12)*smoothstep(0.,.12,depth);`,
+        diffuseColor.a=(mix(.035,.91,absorption)+fresnel*.12+foam*.5)*smoothstep(0.,.12,depth);`,
         )
         .replace(
           "#include <normal_fragment_maps>",

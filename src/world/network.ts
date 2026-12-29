@@ -38,6 +38,8 @@ export type Trail = {
 export const trails: Trail[] = [];
 export const park = (x: number, z: number, extra: number) =>
   Math.abs(x - 278) <= 35 + extra && Math.abs(z - 256) <= 55 + extra;
+export const mudAnnex = (x: number, z: number, extra: number) =>
+  Math.abs(x - 349) <= 22 + extra && Math.abs(z - 256) <= 50 + extra;
 export const bridges = [
   { x: 0, width: 2.65 },
   { x: -318, width: 1.93 },

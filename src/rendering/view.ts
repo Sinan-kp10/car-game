@@ -1,4 +1,5 @@
 import { puddleAt, surfaceMaps } from "./surfaces";
+import { mudSystem } from "../world/mud";
 import { WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
@@ -45,6 +46,8 @@ export function view(
   const stream = new WorldStream();
   const atlas = relief(d.heights);
   const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
+  const mud = mudSystem(scene);
+  d.rutAt = mud.rutAt;
   const base = atlas.finish();
   const sun = new T.DirectionalLight(0xffe2b2, 2.8),
     skyLight = new T.HemisphereLight(0xe4eeff, 0x8b8675, 1.35);
@@ -307,6 +310,10 @@ export function view(
       sunTone.setHex([0xffc888, 0xffe2b2, 0xff8e50, 0x919eca][state.day]),
       blend,
     );
+    d.raining +=
+      ((w === 2 ? 1 : 0) - d.raining) *
+      (1 - Math.exp(-dt / (w === 2 ? 2.2 : 1.5)));
+    if (w !== 2 && d.raining < 0.005) d.raining = 0;
     d.wet +=
       ((w === 2 ? 1 : 0) - d.wet) * (1 - Math.exp(-dt / (w === 2 ? 18 : 55)));
     cabinFill.intensity = state.mode
@@ -325,7 +332,8 @@ export function view(
     fog.density +=
       ([0.008, 0.006, 0.0046][q] *
         [1, 1.47, 2.1, 4][w] *
-        (1 -
+        (1 +
+          0.18 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) -
           passMist *
             (0.53 +
               0.085 * Math.sin(p.y * 0.043) +
@@ -359,7 +367,8 @@ export function view(
     shadowCenter.applyQuaternion(shadowCamera.quaternion);
     sun.position.add(shadowCenter);
     sun.target.position.add(shadowCenter);
-    rain.visible = w === 2;
+    rain.visible = d.raining > 0.01;
+    (rain.material as T.LineBasicMaterial).opacity = 0.37 * d.raining;
     if (rain.visible) {
       rain.position.copy(p);
       for (let i = 0; i < drops.length; i += 6) {
@@ -402,7 +411,7 @@ export function view(
         previous[j].copy(point);
       }
     }
-    if (Math.abs(d.speed) > 1 || d.wheels.some((w) => w.slip > 0.12))
+    if (Math.abs(d.speed) > 0.35 || d.wheels.some((w) => w.slip > 0.08))
       for (const t of d.wheels) {
         const soft = dustySurfaces.has(t.kind);
         const wet =
@@ -429,11 +438,13 @@ export function view(
         s.visible = true;
         s.position.copy(t.point);
         s.material.color.setHex(
-          t.kind === "deep" || t.kind === "clay" || t.kind === "mud"
-            ? 0x532e17
-            : water
-              ? 0xc4daeb
-              : 0xd5ab7b,
+          t.kind === "deep"
+            ? 0x3b2110
+            : t.kind === "clay" || t.kind === "mud"
+              ? 0x532e17
+              : water
+                ? 0xc4daeb
+                : 0xd5ab7b,
         );
         a.v.set(
           Math.random() - 0.5,
@@ -472,6 +483,7 @@ export function view(
     const lv = d.body.linvel();
     stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
     land(p, q, d.wet, time, night);
+    mud.update(d, dt, d.wet);
     const rear = new V(0, 0, 1).applyQuaternion(car.quaternion),
       yaw = Math.atan2(rear.x, rear.z);
     heading +=
@@ -567,6 +579,7 @@ export function view(
       }
     });
     sun.shadow.dispose();
+    mud.dispose();
     for (const texture of Object.values(surfaceMaps)) resources.add(texture);
     for (const r of resources) r.dispose();
   }

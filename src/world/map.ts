@@ -1,5 +1,5 @@
 import { valleyHeight, paved, concreteBend } from "./valley.ts";
-import { roads, nearest, park, bridges } from "./network.ts";
+import { roads, nearest, park, mudAnnex, bridges } from "./network.ts";
 export { roads };
 import { MathUtils } from "three";
 export const { clamp, smoothstep: smooth } = MathUtils;
@@ -36,6 +36,60 @@ export function poolAt(x: number, z: number) {
       abs(b - z) < 3.4 && ((x - a) / 2.3) ** 2 + ((z - b) / 3.4) ** 2 < 1,
   );
 }
+export type MudBedDef = {
+  name: string;
+  x: number;
+  z: number;
+  w: number;
+  l: number;
+  depth: number;
+  climb?: number;
+};
+export const mudBeds: MudBedDef[] = [
+  { name: "Mud Annex Trench", x: 340, z: 256, w: 11, l: 88, depth: 0.86 },
+  {
+    name: "Mud Annex Climb",
+    x: 358,
+    z: 256,
+    w: 11,
+    l: 86,
+    depth: 0.58,
+    climb: 3.1,
+  },
+  { name: "Deep Mud Trail", x: -155, z: 196, w: 14, l: 50, depth: 0.68 },
+  { name: "Waterlogged Lowland", x: -96, z: 28, w: 20, l: 30, depth: 0.66 },
+  { name: "Riverbank Mud Run", x: -12, z: 15, w: 50, l: 14, depth: 0.62 },
+];
+export function mudMaskAt(x: number, z: number, b: MudBedDef) {
+  const noise =
+    sin(x * 0.45 + cos(z * 0.37)) * 0.12 + sin(z * 0.82 - x * 0.61) * 0.06;
+  const ux = abs(x - b.x) / (b.w * 0.5) + noise * 0.65;
+  const uz = abs(z - b.z) / (b.l * 0.5) + noise * 0.45;
+  if (ux >= 1 || uz >= 1) return 0;
+  return (1 - smooth(ux, 0.58, 1)) * (1 - smooth(uz, 0.88, 1));
+}
+export function mudBedAt(x: number, z: number) {
+  for (const b of mudBeds) {
+    const weight = mudMaskAt(x, z, b);
+    if (weight <= 0) continue;
+    // Mud Annex Trench grades smoothly from shallow (south, ~0.18m) to extreme (north, ~0.72m)
+    let localDepth = b.depth;
+    if (b.name === "Mud Annex Trench") {
+      const t = 1 - clamp((z - (b.z - b.l * 0.5)) / b.l, 0, 1);
+      localDepth = 0.18 + t * (b.depth - 0.18);
+    }
+    return { bed: b, weight, depth: localDepth * weight };
+  }
+  return undefined;
+}
+export const mudZones = mudBeds.map((b) => ({
+  name: b.name,
+  x: b.x,
+  z: b.z,
+  rx: b.w * 0.5,
+  rz: b.l * 0.5,
+  depth: b.depth,
+}));
 // Level foundations also reserve space in the vegetation pass.
 export const pads = [
   [-314, 200, 26.8, 5, 5],
@@ -43,7 +97,7 @@ export const pads = [
   [331, -298, 59.5, 6, 6],
   [278, 194, 23, 9, 5],
 ];
-export function ground(x: number, z: number, near = nearest(x, z)) {
+export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
   if (z >= 448) return valleyHeight(x, z);
   const { r, dist: d, width: w } = legacy(x, z),
     wild = smooth(d, w, 30),
@@ -115,6 +169,15 @@ export function ground(x: number, z: number, near = nearest(x, z)) {
       (23 + test * (1 - smooth(abs(x - 278), 2.2, 3.4)) - level) *
       (1 - smooth(a, 0, 17));
   }
+  if (mudAnnex(x, z, 14)) {
+    const a = max(abs(x - 349) - 22, abs(z - 256) - 50);
+    let climb = 0;
+    if (abs(x - 358) < 4.5 && z >= 214 && z <= 298) {
+      const f = 1 - smooth(abs(x - 358), 2.6, 4.5);
+      climb = 3.1 * f * smooth(z, 214, 250) * (1 - smooth(z, 250, 294));
+    }
+    level += (23 + climb - level) * (1 - smooth(a, 0, 14));
+  }
   for (const [cx, cz, y, w, l] of pads) {
     const d = max(abs(x - cx) - w, abs(z - cz) - l);
     if (d < 8) level += (y - level) * (1 - smooth(d, 0, 8));
@@ -124,6 +187,12 @@ export function ground(x: number, z: number, near = nearest(x, z)) {
     if (z > 420) level += (valleyHeight(x, 448) - level) * smooth(z, 420, 448);
   }
   return level;
+}
+// Rigid Rapier terrain height lowers beneath deformable mud beds so tires physically sink.
+export function ground(x: number, z: number, near = nearest(x, z)) {
+  const base = surfaceGround(x, z, near);
+  const hit = mudBedAt(x, z);
+  return hit ? base - hit.depth : base;
 }
 export const bridge = (x: number, z: number) =>
   abs(z) < 9 && bridges.some((b) => abs(x - b.x) < b.width);
@@ -141,7 +210,9 @@ export function materials(x: number, z: number) {
     w - 1,
     w + 1,
   );
+  const bed = mudBedAt(x, z);
   const mud = max(
+    bed ? bed.weight : 0,
     1 - smooth(abs(z - stream(x)), 3, 12),
     smooth(sin(z * 0.106 + x * 0.024) + 0.24 * cos(x * 1.5), 0.68, 1.18) *
       smooth(310 - z, 0, 45),
@@ -150,16 +221,18 @@ export function materials(x: number, z: number) {
   const kind = r >= 3 ? nearest(x, z)?.road.type : undefined;
   const mask = 1 - grass;
   return {
-    grass: kind === "grass" ? 0.62 + 0.38 * grass : grass,
-    mud: kind === "deep" ? 1 : kind === "clay" ? 0.74 : kind ? 0 : mud,
+    grass: bed ? 0 : kind === "grass" ? 0.62 + 0.38 * grass : grass,
+    mud: bed ? 1 : kind === "deep" ? 1 : kind === "clay" ? 0.74 : kind ? 0 : mud,
     stone:
-      kind === "rock"
-        ? mask
-        : kind === "gravel"
-          ? 0.55 * mask
-          : kind === "concrete"
-            ? 0.85 * mask
-            : stone,
+      bed
+        ? 0
+        : kind === "rock"
+          ? mask
+          : kind === "gravel"
+            ? 0.55 * mask
+            : kind === "concrete"
+              ? 0.85 * mask
+              : stone,
     d,
     sand: kind === "sand" ? mask : 0,
   };
@@ -179,6 +252,9 @@ export function surface(x: number, z: number, y: number) {
   if (y < 0.1 || (poolAt(x, z) && y < poolAt(x, z)![2])) return "water";
   if (park(x, z, 0) && y > 23.015)
     return abs(x - 300) < 4 ? "wood" : "concrete";
+  const bed = mudBedAt(x, z);
+  if (bed && bed.weight > 0.35) return "deep";
+  if (bed) return "mud";
   const near = nearest(x, z);
   if (near && near.dist < near.road.width && legacy(x, z).dist > 3.8)
     return near.road.type;
@@ -188,7 +264,7 @@ export function surface(x: number, z: number, y: number) {
     ? "grass"
     : stone > 0.5
       ? "rock"
-      : mud > 0.45
+      : mud > (y < 2.2 ? 0.25 : 0.36)
         ? "mud"
         : "dirt";
 }

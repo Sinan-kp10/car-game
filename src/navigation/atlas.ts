@@ -1,11 +1,5 @@
-import {
-  valleyGrid,
-  nx,
-  nz,
-} from "../world/valley.ts";
-import { pieces } from "../world/infrastructure.ts";
 import { trails, bridges } from "../world/network.ts";
-import { size, n, pools, stream, clamp } from "../world/map";
+import { size, n, pools, stream, clamp, mudZones } from "../world/map";
 import type { Matrix4 } from "three";
 export type Point = { x: number; z: number };
 export const normalized = (x: number) => x / size + 0.5;
@@ -50,13 +44,13 @@ export function relief(heights: Float32Array) {
         Math.min(9, h * 0.12) +
         Math.sin(i * 0.17) * Math.cos(j * 0.13) * 2;
       const contour =
-        Math.floor(h / 10) !== Math.floor(height(i + 1, j) / 10) ||
-        Math.floor(h / 10) !== Math.floor(height(i, j + 1) / 10);
+        Math.floor(h / 12) !== Math.floor(height(i + 1, j) / 12) ||
+        Math.floor(h / 12) !== Math.floor(height(i, j + 1) / 12);
       const k = 4 * (j * n + i),
-        v = shade - (contour ? 8 : 0);
-      data.data[k] = 58 + v + stone * 12;
-      data.data[k + 1] = 78 + v + stone * 13;
-      data.data[k + 2] = 58 + v + stone * 10;
+        v = shade * 0.78 - (contour ? 10 : 0);
+      data.data[k] = clamp(46 + v + stone * 18, 0, 255);
+      data.data[k + 1] = clamp(68 + v + stone * 16, 0, 255);
+      data.data[k + 2] = clamp(50 + v + stone * 14, 0, 255);
       data.data[k + 3] = 255;
     }
   const small = document.createElement("canvas");
@@ -100,6 +94,8 @@ export function relief(heights: Float32Array) {
     c.globalAlpha = 1;
     c.fillStyle = "#726e59";
     c.fillRect(243, 201, 70, 110);
+    c.fillStyle = "#5c422c";
+    c.fillRect(327, 206, 44, 100);
     for (const trail of trails) {
       c.beginPath();
       for (const p of trail.points) c.lineTo(p.x, p.z);
@@ -136,87 +132,33 @@ export function relief(heights: Float32Array) {
     c.strokeStyle = "#e2d7b889";
     const chart = document.createElement("canvas");
     chart.width = res;
-    chart.height = half * 2;
+    chart.height = res;
     const m = chart.getContext("2d")!;
     m.drawImage(base, 0, 0);
-    const land = document.createElement("canvas");
-    land.width = nx;
-    land.height = nz;
-    const g = land.getContext("2d")!,
-      image = g.createImageData(nx, nz),
-      grid = valleyGrid();
-    // Cached low-pass relief: don't turn high-frequency rock displacement into
-    // repeated diagonal hatching at whole-world scale.
-    const temp = new Float32Array(grid.length),
-      shaded = new Float32Array(grid.length);
-    const sample = (a: Float32Array, x: number, z: number) =>
-      a[clamp(x, 0, nx) * (nz + 1) + clamp(z, 0, nz)];
-    for (let j = 0; j <= nz; j++) {
-      let sum = 0;
-      for (let k = -12; k <= 12; k++) sum += sample(grid, k, j);
-      for (let i = 0; i <= nx; i++) {
-        temp[i * (nz + 1) + j] = sum / 25;
-        sum += sample(grid, i + 13, j) - sample(grid, i - 12, j);
-      }
-    }
-    for (let i = 0; i <= nx; i++) {
-      let sum = 0;
-      for (let k = -12; k <= 12; k++) sum += sample(temp, i, k);
-      for (let j = 0; j <= nz; j++) {
-        shaded[i * (nz + 1) + j] = sum / 25;
-        sum += sample(temp, i, j + 13) - sample(temp, i, j - 12);
-      }
-    }
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < nz; j++) {
-        const k = i * (nz + 1) + j,
-          h = shaded[k],
-          v = 4 * (j * nx + i);
-        const grade = shaded[k + nz + 1] - h,
-          contour = Math.floor(h / 20) !== Math.floor(shaded[k + 1] / 20);
-        const light =
-          clamp(5 * grade + 6 * (shaded[k + 1] - h), -24, 26) +
-          (contour ? -8 : 0) +
-          sinNoise(i, j);
-        image.data[v] = 58 + light + Math.min(30, Math.abs(grade) * 6);
-        image.data[v + 1] = 78 + light;
-        image.data[v + 2] = 58 + light;
-        image.data[v + 3] = 255;
-      }
-    function sinNoise(i: number, j: number) {
-      return Math.sin(i * 0.17) * Math.cos(j * 0.13) * 2;
-    }
-    g.putImageData(image, 0, 0);
     m.setTransform(2, 0, 0, 2, size, size);
-    m.fillStyle = "#ada58f";
-    for (const a of pieces)
-      if (a.solid && a.h > 3 && a.w > 6) {
-        m.save();
-        m.translate(a.x, a.z);
-        m.rotate(-a.angle);
-        m.fillRect(-a.w / 2, -a.l / 2, a.w, a.l);
-        m.restore();
-      }
-    m.beginPath();
-    for (let x = -440; x < 440; x += 2) m.lineTo(x, stream(x));
-    m.lineWidth = 6;
-    m.strokeStyle = "#64abc3";
-    m.stroke();
+    m.font = '700 10px "Barlow Condensed", sans-serif';
+    m.textAlign = "center";
+    for (const z of mudZones) {
+      m.fillStyle = "rgba(96, 62, 34, 0.6)";
+      m.beginPath();
+      m.ellipse(z.x, z.z, z.rx, z.rz, 0, 0, Math.PI * 2);
+      m.fill();
+      m.fillStyle = "#efe3c8";
+      m.fillText(z.name.toUpperCase(), z.x, z.z + 3);
+    }
+    for (const [wx, wz, label] of [
+      [-105, 0, "RIVER CROSSING"],
+      [266, 260, "WATER TEST"],
+    ] as const) {
+      m.fillStyle = "#76c9d8";
+      m.fillText(label, wx, wz - 6);
+    }
     m.lineCap = m.lineJoin = "round";
     m.setLineDash([6, 6]);
-    m.strokeStyle = "#ece9cc";
+    m.strokeStyle = "#ece9ccaa";
     m.lineWidth = 1.9;
     m.strokeRect(-422, -422, 844, 844);
     m.setTransform(1, 0, 0, 1, 0, 0);
-    m.globalCompositeOperation = "destination-in";
-    const fade = m.createLinearGradient(0, 0, chart.width, 0);
-    fade.addColorStop(0, "transparent");
-    fade.addColorStop(0.045, "black");
-    fade.addColorStop(0.955, "black");
-    fade.addColorStop(1, "transparent");
-    m.fillStyle = fade;
-    m.fillRect(0, 0, chart.width, chart.height);
-    m.globalCompositeOperation = "source-over";
     return chart;
   }
   return { terrain, finish };
