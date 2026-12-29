@@ -9,7 +9,7 @@ import { WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { ground } from "../world/map";
+import { ground, poolAt } from "../world/map";
 import { suv } from "../vehicle/suv";
 import type { Drive } from "../vehicle/drive";
 import { landscape } from "../world/world";
@@ -210,8 +210,11 @@ export function view(
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.844;
   scene.add(shadow);
+  const contactMat = shadow.material.clone();
+  contactMat.opacity = 0.35;
   const contacts = d.wheels.map(() => {
     const m = shadow.clone();
+    m.material = contactMat;
     m.scale.set(0.21, 0.145, 1);
     scene.add(m);
     return m;
@@ -339,7 +342,9 @@ export function view(
   window.addEventListener("resize", resize, { signal });
   const evening = new T.Color(0x17233b),
     skyTone = new T.Color(),
-    sunTone = new T.Color();
+    sunTone = new T.Color(),
+    warmSun = new T.Color(0xffb477),
+    moonSun = new T.Color(0xa3b4d0);
   function render(dt: number, alpha: number) {
     time += dt;
     if (state.quality > 0) {
@@ -353,8 +358,7 @@ export function view(
     const sunAngle = (state.clock - 0.25) * Math.PI * 2;
     const elev = Math.sin(sunAngle);
     const horiz = Math.cos(sunAngle);
-    const targetNight =
-      (1 - T.MathUtils.smoothstep(elev, -0.14, 0.16)) * 0.96;
+    const targetNight = (1 - T.MathUtils.smoothstep(elev, -0.14, 0.16)) * 0.96;
     const targetWarm = Math.exp(-(((elev - 0.08) / 0.16) ** 2));
     const night = (sky.material.uniforms.dusk.value +=
       (targetNight - sky.material.uniforms.dusk.value) * blend);
@@ -366,13 +370,13 @@ export function view(
     scene.environmentIntensity =
       [0.9, 0.72, 0.58, 0.65][w] * (1 - night * 0.86);
     renderer.toneMappingExposure +=
-      ([0.99, 1.03, 1.06, 1.02][w] * (1 + night * 0.08) -
+      ([0.96, 1.0, 1.02, 0.99][w] * (1 + night * 0.08) -
         renderer.toneMappingExposure) *
       blend;
     sunTone
       .setHex(0xfff6e5)
-      .lerp(new T.Color(0xff9452), warm * 0.85)
-      .lerp(new T.Color(0x90a8dc), night);
+      .lerp(warmSun, warm * 0.65)
+      .lerp(moonSun, night);
     sun.color.lerp(sunTone, blend);
     d.raining +=
       ((w === 2 ? 1 : 0) - d.raining) *
@@ -385,9 +389,7 @@ export function view(
       : 0;
     const isDay = elev > -0.06;
     const lightOffX = isDay ? horiz * 68 : -horiz * 50;
-    const lightOffY = isDay
-      ? Math.max(8, elev * 64)
-      : Math.max(18, -elev * 45);
+    const lightOffY = isDay ? Math.max(8, elev * 64) : Math.max(18, -elev * 45);
     const lightOffZ = isDay ? 24 : -20;
     sky.material.uniforms.time.value = time;
     sky.material.uniforms.sunDir.value
@@ -406,6 +408,10 @@ export function view(
     fog.density +=
       ([0.0068, 0.0052, 0.004][q] *
         [1, 1.38, 1.95, 3.3][w] *
+        (1 -
+          (w === 3 ? 0.2 : 0.65) *
+            T.MathUtils.smoothstep(p.y, 150, 350) *
+            (1 - T.MathUtils.smoothstep(p.z, -480, -400))) *
         (1 +
           0.18 * (1 - T.MathUtils.smoothstep(p.y, 0.5, 9)) -
           passMist *
@@ -416,11 +422,11 @@ export function view(
       blend;
     const dayScale = Math.max(0.16, 1 - night * 0.9);
     sun.intensity +=
-      ([3.25, 0.92, 0.4, 0.56][w] * dayScale - sun.intensity) * blend;
+      ([2.85, 0.92, 0.4, 0.56][w] * dayScale - sun.intensity) * blend;
     skyLight.intensity +=
-      ([1.05, 1.38, 0.96, 1.62][w] * (1 - night * 0.74) - skyLight.intensity) *
+      ([1.12, 1.24, 0.96, 1.38][w] * (1 - night * 0.74) - skyLight.intensity) *
       blend;
-    sun.position.copy(p).add(new V(lightOffX, lightOffY, lightOffZ));
+    sun.position.set(p.x + lightOffX, p.y + lightOffY, p.z + lightOffZ);
     sun.target.position.copy(p);
     sun.updateMatrixWorld(true);
     sun.target.updateMatrixWorld(true);
@@ -490,6 +496,15 @@ export function view(
           puddleAt(t.point.x, t.point.z, d.wet) > 0.12 ||
           d.wet > 0.7;
         const wheelSpeed = Math.abs(t.spin - t.previousSpin) * 0.483 * 120;
+        const waterDepth =
+          t.kind === "water"
+            ? Math.max(
+                0,
+                (poolAt(t.point.x, t.point.z)?.[2] ?? 0.084) - t.point.y,
+              )
+            : 0;
+        const waterLift =
+          Math.min(1, waterDepth * 3) * Math.min(1, wheelSpeed / 10);
         const intensity = Math.min(
           2,
           (wheelSpeed + Math.abs(d.speed)) / 16 + t.slip * 2,
@@ -497,7 +512,11 @@ export function view(
         if (
           !t.contact ||
           (!soft && !wet) ||
-          Math.random() > dt * (5 + q * 7) * intensity
+          Math.random() >
+            dt *
+              (4 + q * 4) *
+              intensity *
+              (t.kind === "water" ? Math.min(1, waterDepth * 6) : 1)
         )
           continue;
         const a = particles[index++ % particles.length],
@@ -507,20 +526,27 @@ export function view(
         a.splash = water || t.kind === "deep" || t.kind === "mud";
         s.visible = true;
         s.position.copy(t.point);
+        if (waterDepth > 0) s.position.y += waterDepth;
         s.material.color.setHex(
           t.kind === "deep"
             ? 0x3b2110
             : t.kind === "mud"
               ? 0x532e17
               : water
-                ? 0xc4daeb
+                ? 0xb6b8a7
                 : t.kind === "rock"
                   ? 0x9c968b
                   : 0xd5ab7b,
         );
         a.v.set(
           Math.random() - 0.5,
-          water ? 3 : t.kind === "deep" ? 2.2 : t.kind === "rock" ? 1.4 : 1,
+          water
+            ? 0.5 + waterLift * 1.9
+            : t.kind === "deep"
+              ? 2.2
+              : t.kind === "rock"
+                ? 1.4
+                : 1,
           Math.random() - 0.5,
         );
       }
@@ -540,15 +566,13 @@ export function view(
     shadow.rotation.set(
       -Math.PI / 2,
       0,
-      -new T.Euler().setFromQuaternion(car.quaternion, "YXZ").y,
+      -bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y,
     );
     for (let i = 0; i < 4; i++) {
       const m = contacts[i],
         wheel = d.wheels[i];
-      m.visible = q === 0 && wheel.contact;
-      m.quaternion
-        .setFromUnitVectors(new V(0, 1, 0), wheel.normal)
-        .multiply(tilt);
+      m.visible = wheel.contact && wheel.kind !== "water";
+      m.quaternion.setFromUnitVectors(upAxis, wheel.normal).multiply(tilt);
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
@@ -636,7 +660,8 @@ export function view(
   function dispose() {
     const resources = new Set<{ dispose(): void }>([earth, plants, envTex]);
     scene.traverse((obj) => {
-      if (obj instanceof T.InstancedMesh) resources.add(obj);
+      if (obj instanceof T.InstancedMesh || obj instanceof T.BatchedMesh)
+        resources.add(obj);
       if (
         obj instanceof T.Mesh ||
         obj instanceof T.Line ||

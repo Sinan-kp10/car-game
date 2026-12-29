@@ -1,5 +1,13 @@
 import { valleyHeight, paved, concreteBend } from "./valley.ts";
-import { roads, nearest, park, mudAnnex, rockAnnex, bridges } from "./network.ts";
+import {
+  roads,
+  nearest,
+  park,
+  mudAnnex,
+  rockAnnex,
+  bridges,
+  highlandSummit,
+} from "./network.ts";
 export { roads };
 import { MathUtils } from "three";
 export const { clamp, smoothstep: smooth } = MathUtils;
@@ -8,6 +16,8 @@ export const size = 896,
   n = 640,
   step = size / n,
   start = 334;
+export const mountainRows = 600;
+export const mountainNorth = -size / 2 - mountainRows * step;
 function legacy(x: number, z: number) {
   const d = roads(z).map((v) => abs(x - v)),
     r = d.indexOf(min(...d)),
@@ -22,6 +32,8 @@ export function stream(x: number) {
   );
 }
 export const pools = [
+  [0, -568, nearest(0, -568)!.y + 0.02],
+  [68, -664, nearest(68, -664)!.y + 0.02],
   [-1.4, 292, 10.63],
   [-244, 176, 20.96],
   [-190, 213, 14.92],
@@ -46,6 +58,9 @@ export type MudBedDef = {
   climb?: number;
 };
 export const mudBeds: MudBedDef[] = [
+  { name: "Highland Fern Bog", x: -25, z: -616, w: 30, l: 7, depth: 0.32 },
+  { name: "Highland Saddle Mud", x: 35, z: -760, w: 24, l: 7, depth: 0.42 },
+  { name: "Highland Upper Mire", x: -50, z: -856, w: 20, l: 7, depth: 0.48 },
   { name: "Mud Annex Trench", x: 340, z: 256, w: 11, l: 88, depth: 0.86 },
   {
     name: "Mud Annex Climb",
@@ -91,21 +106,55 @@ export const mudZones = mudBeds.map((b) => ({
   depth: b.depth,
 }));
 export const rockZones = [
-  { name: "Rock Annex", x: 205, z: 251, rx: 27, rz: 45 },
-  { name: "Ridge Rocks", x: 222, z: 128, rx: 14, rz: 28 },
-  { name: "Quarry Ledges", x: -254, z: -128, rx: 16, rz: 16 },
-  { name: "Boulder Pass", x: 52, z: -84, rx: 22, rz: 16 },
+  { name: "Rock Annex", x: 196, z: 251, rx: 40, rz: 47 },
+  { name: "Ridge Rocks", x: 222, z: 128, rx: 16, rz: 32 },
+  { name: "Quarry Ledges", x: -254, z: -128, rx: 18, rz: 18 },
+  { name: "Boulder Pass", x: 52, z: -84, rx: 24, rz: 18 },
   { name: "Rocky Ford", x: 110, z: 0, rx: 12, rz: 16 },
-  { name: "Crown Steps", x: -322, z: -206, rx: 16, rz: 22 },
+  { name: "Crown Steps", x: -322, z: -206, rx: 18, rz: 24 },
 ];
 // Level foundations also reserve space in the vegetation pass.
 export const pads = [
+  [highlandSummit.x, highlandSummit.z, highlandSummit.y, 21, 18],
   [-314, 200, 26.8, 5, 5],
   [-247, -361, 97.5, 6, 6],
   [331, -298, 59.5, 6, 6],
   [278, 194, 23, 9, 5],
 ];
 export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
+  if (z < -448) {
+    const rise = clamp((-z - 500) / 480, 0, 1);
+    let h =
+      108 +
+      rise * 290 +
+      24 * sin(x / 72) * sin(z / 93) +
+      10 * sin(x / 23 + z / 39) -
+      0.38 * max(0, abs(x) - 185);
+    const seam = 1 - smooth(-z, 448, 485);
+    if (seam > 0) h += (surfaceGround(x, -448) - h) * seam;
+    if (near) {
+      const passing = 1.5 * (1 - smooth(abs((near.along % 290) - 145), 9, 22));
+      const rough =
+        near.road.name === "Highland Pass"
+          ? 0.055 * sin(x * 0.8) * sin(z * 0.9)
+          : 0.02 * sin(x);
+      h +=
+        (near.y + rough - h) *
+        (1 - smooth(near.dist, near.road.width + passing, 15));
+    }
+    const pad = max(
+      abs(x - highlandSummit.x) - 21,
+      abs(z - highlandSummit.z) - 18,
+    );
+    h += (highlandSummit.y - h) * (1 - smooth(pad, 0, 12));
+    for (const [px, pz, py] of pools)
+      if (pz < -448) {
+        const r = Math.hypot((x - px) / 2.1, (z - pz) / 3.1);
+        if (r < 1.6)
+          h += (py - 0.135 + 0.245 * r * r - h) * (1 - smooth(r, 0.78, 1.6));
+      }
+    return h;
+  }
   if (z >= 448) return valleyHeight(x, z);
   const { r, dist: d, width: w } = legacy(x, z),
     wild = smooth(d, w, 30),
@@ -183,14 +232,30 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
     }
     level += (23 + climb - level) * (1 - smooth(a, 0, 14));
   }
-  if (rockAnnex(x, z, 16)) {
-    const a = max(abs(x - 205) - 27, abs(z - 251) - 45);
-    let climb = 0;
-    if (abs(x - 220) < 5.5 && z >= 216 && z <= 272) {
-      const f = 1 - smooth(abs(x - 220), 3.1, 5.5);
-      climb = 3.2 * f * smooth(z, 216, 240) * (1 - smooth(z, 248, 272));
+  if (rockAnnex(x, z, 18)) {
+    const a = max(abs(x - 196) - 40, abs(z - 251) - 47);
+    let mod = 0;
+    // Course B (x=209): subtle continuous uneven trail bed (+/-0.14m)
+    if (abs(x - 209) < 4.2 && z >= 210 && z <= 286) {
+      const f = 1 - smooth(abs(x - 209), 2.5, 4.2);
+      mod +=
+        f * (0.11 * sin(z * 0.95 + x * 0.8) + 0.08 * cos(z * 1.9 - x * 1.2));
     }
-    level += (23 + climb - level) * (1 - smooth(a, 0, 16));
+    // Course C (x=193): +3.6m steep rocky uphill & downhill mound
+    if (abs(x - 193) < 6.0 && z >= 214 && z <= 268) {
+      const f = 1 - smooth(abs(x - 193), 3.3, 6.0);
+      mod += 3.6 * f * smooth(z, 214, 238) * (1 - smooth(z, 244, 268));
+    }
+    // Course D (x=176): real sculpted cross-axle articulation humps & depressions (+/-0.55m)
+    if (abs(x - 176) < 4.8 && z >= 212 && z <= 286) {
+      const f = 1 - smooth(abs(x - 176), 2.8, 4.8);
+      const sideBias = clamp((x - 176) / 1.4, -1, 1);
+      const rollWave = sin((z - 212) * 0.44) * sideBias * 0.36;
+      const whoops = sin((z - 212) * 0.72) * 0.18;
+      const env = smooth(z, 212, 222) * (1 - smooth(z, 276, 286));
+      mod += f * env * (rollWave + whoops);
+    }
+    level += (23 + mod - level) * (1 - smooth(a, 0, 18));
   }
   // Flat entry aprons linking Rock Annex directly to Test Yard and Depot Road
   if (x >= 224 && x <= 250 && z >= 240 && z <= 272) {
@@ -219,9 +284,9 @@ export function ground(x: number, z: number, near = nearest(x, z)) {
 }
 export const bridge = (x: number, z: number) =>
   abs(z) < 9 && bridges.some((b) => abs(x - b.x) < b.width);
-export function route(x: number, z: number) {
+export function route(x: number, z: number, includeHighland = true) {
   const old = legacy(x, z),
-    extra = nearest(x, z);
+    extra = nearest(x, z, includeHighland);
   if (extra && extra.dist - extra.road.width < old.dist - old.width)
     return { r: extra.road.id, dist: extra.dist, width: extra.road.width };
   return old;
@@ -239,20 +304,25 @@ export function materials(x: number, z: number) {
   const kind = r >= 3 ? nearest(x, z)?.road.type : undefined;
   const mask = 1 - grass;
   return {
-    grass: bed ? 0 : inRockAnnex ? 0.12 : kind === "grass" ? 0.62 + 0.38 * grass : grass,
+    grass: bed
+      ? 0
+      : inRockAnnex
+        ? 0.12
+        : kind === "grass"
+          ? 0.62 + 0.38 * grass
+          : grass,
     mud: bed ? bed.weight : 0,
-    stone:
-      bed
-        ? 0
-        : inRockAnnex
-          ? 0.62
-          : kind === "rock"
-            ? mask
-            : kind === "gravel"
-              ? 0.55 * mask
-              : kind === "concrete"
-                ? 0.85 * mask
-                : stone,
+    stone: bed
+      ? 0
+      : inRockAnnex
+        ? 0.62
+        : kind === "rock"
+          ? mask
+          : kind === "gravel"
+            ? 0.55 * mask
+            : kind === "concrete"
+              ? 0.85 * mask
+              : stone,
     d,
     sand: kind === "sand" ? mask : 0,
   };
@@ -290,5 +360,16 @@ export function elevations() {
   for (let i = 0; i <= n; i++)
     for (let j = 0; j <= n; j++)
       h[i * (n + 1) + j] = ground(i * step - size / 2, j * step - size / 2);
+  return h;
+}
+
+export function mountainElevations() {
+  const h = new Float32Array((n + 1) * (mountainRows + 1));
+  for (let i = 0; i <= n; i++)
+    for (let j = 0; j <= mountainRows; j++)
+      h[i * (mountainRows + 1) + j] = ground(
+        i * step - size / 2,
+        mountainNorth + j * step,
+      );
   return h;
 }

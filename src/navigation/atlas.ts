@@ -1,6 +1,18 @@
 import { trails, bridges } from "../world/network.ts";
-import { size, n, pools, stream, clamp, mudZones, rockZones } from "../world/map";
+import {
+  size as forestSize,
+  n as forestN,
+  ground,
+  step,
+  pools,
+  stream,
+  clamp,
+  mudZones,
+  rockZones,
+} from "../world/map";
 import type { Matrix4 } from "three";
+export const size = 2688;
+const n = 1024;
 export type Point = { x: number; z: number };
 export const normalized = (x: number) => x / size + 0.5;
 export const world = (u: number) => (u - 0.5) * size;
@@ -28,11 +40,26 @@ export function projection(
 // Rapier indexes heights by X first. Screen Y grows south along +Z.
 export function relief(heights: Float32Array) {
   const base = document.createElement("canvas");
-  const res = (base.width = base.height = size * 2);
+  const res = (base.width = base.height = 2048);
   const c = base.getContext("2d")!;
   const data = c.createImageData(n, n);
+  const sampled = new Float32Array(n * n);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const x = (i / n - 0.5) * size,
+        z = (j / n - 0.5) * size;
+      sampled[j * n + i] =
+        Math.abs(x) <= forestSize / 2 && Math.abs(z) <= forestSize / 2
+          ? heights[
+              Math.round((x + forestSize / 2) / step) * (forestN + 1) +
+                Math.round((z + forestSize / 2) / step)
+            ]
+          : Math.abs(x) < 448 && z < -448 && z >= -1288
+            ? ground(x, z)
+            : 0;
+    }
   const height = (i: number, j: number) =>
-    heights[clamp(i, 16, n - 16) * (n + 1) + clamp(j, 16, n - 16)];
+    sampled[clamp(j, 0, n - 1) * n + clamp(i, 0, n - 1)];
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
       const h = height(i, j),
@@ -57,7 +84,7 @@ export function relief(heights: Float32Array) {
   small.width = small.height = n;
   small.getContext("2d")!.putImageData(data, 0, 0);
   c.drawImage(small, 0, 0, res, res);
-  c.setTransform(2, 0, 0, 2, size, size);
+  c.setTransform(res / size, 0, 0, res / size, res / 2, res / 2);
   function terrain(lists: Matrix4[][]) {
     for (const kind of [0, 1, 4]) {
       const rocks = kind === 4;
@@ -97,7 +124,7 @@ export function relief(heights: Float32Array) {
     c.fillStyle = "#5c422c";
     c.fillRect(327, 206, 44, 100);
     c.fillStyle = "#626059";
-    c.fillRect(178, 206, 54, 90);
+    c.fillRect(156, 204, 80, 94);
     for (const trail of trails) {
       c.beginPath();
       for (const p of trail.points) c.lineTo(p.x, p.z);
@@ -137,7 +164,7 @@ export function relief(heights: Float32Array) {
     chart.height = res;
     const m = chart.getContext("2d")!;
     m.drawImage(base, 0, 0);
-    m.setTransform(2, 0, 0, 2, size, size);
+    m.setTransform(res / size, 0, 0, res / size, res / 2, res / 2);
     m.font = '700 10px "Barlow Condensed", sans-serif';
     m.textAlign = "center";
     for (const z of mudZones) {
@@ -167,7 +194,7 @@ export function relief(heights: Float32Array) {
     m.setLineDash([6, 6]);
     m.strokeStyle = "#ece9ccaa";
     m.lineWidth = 1.9;
-    m.strokeRect(-422, -422, 844, 844);
+    m.strokeRect(-422, -1262, 844, 1684);
     m.setTransform(1, 0, 0, 1, 0, 0);
     return chart;
   }

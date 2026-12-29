@@ -34,6 +34,7 @@ export type MudBedState = {
   data: Uint8Array;
   baseline: Uint8Array;
   touchTime: Float32Array;
+  recoveryCredit: Float32Array;
   tex: T.DataTexture;
   mat: T.MeshStandardMaterial;
   active: boolean;
@@ -205,6 +206,7 @@ export function mudSystem(scene: T.Scene) {
       data,
       baseline,
       touchTime,
+      recoveryCredit: new Float32Array(nx * nz),
       tex,
       mat,
       active: false,
@@ -249,6 +251,7 @@ export function mudSystem(scene: T.Scene) {
           const f = 1 - r / 0.38;
           const next = Math.round(cur + (targetSink - cur) * rate * f);
           b.touchTime[idx] = mudClock;
+          b.recoveryCredit[idx] = 0;
           b.active = true;
           if (next < cur) {
             b.data[idx] = Math.max(18, next);
@@ -264,6 +267,7 @@ export function mudSystem(scene: T.Scene) {
             if (next > cur) {
               b.data[idx] = next;
               b.touchTime[idx] = mudClock;
+              b.recoveryCredit[idx] = 0;
               b.active = true;
               dirty = true;
             }
@@ -362,9 +366,13 @@ export function mudSystem(scene: T.Scene) {
             if (age <= MUD_HOLD_SECONDS) continue;
             const depthRatio = Math.min(1, Math.abs(base - cur) / 140);
             const dur = MUD_RECOVER_SECONDS * (1 + depthRatio * 0.6);
-            const step = Math.max(1, Math.round((recDt / dur) * 255));
+            b.recoveryCredit[idx] += (recDt / dur) * 255;
+            const step = Math.floor(b.recoveryCredit[idx]);
+            b.recoveryCredit[idx] -= step;
             const next =
-              cur < base ? Math.min(base, cur + step) : Math.max(base, cur - step);
+              cur < base
+                ? Math.min(base, cur + step)
+                : Math.max(base, cur - step);
             if (next !== cur) {
               b.data[idx] = next;
               dirty = true;

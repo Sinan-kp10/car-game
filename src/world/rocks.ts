@@ -1,7 +1,7 @@
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { ground, random, roads } from "./map.ts";
-import { nearest } from "./network.ts";
+import { nearest, highlandTrail } from "./network.ts";
 import type { Drive } from "../vehicle/drive";
 
 export const rockMaps: Record<string, T.Texture> = {};
@@ -13,8 +13,7 @@ export async function loadRockMaps() {
       async (name) => {
         const tex = await loader.loadAsync(`./assets/pbr/rock/${name}.jpg`);
         tex.wrapS = tex.wrapT = T.RepeatWrapping;
-        tex.colorSpace =
-          name === "Diffuse" ? T.SRGBColorSpace : T.NoColorSpace;
+        tex.colorSpace = name === "Diffuse" ? T.SRGBColorSpace : T.NoColorSpace;
         tex.anisotropy = 4;
         rockMaps[name] = tex;
       },
@@ -38,9 +37,9 @@ export type RockSpec = {
 };
 
 /**
- * Generates 5 distinct, natural, non-spherical, flat-bottomed rock geometries
- * whose bottom rests at y=0 and top reaches y=1 (scaled by sx, sy, sz).
- * No flat-top tree-stump cylinders or sharp vertical blocks.
+ * Generates 5 distinct, full-bodied 3D rock geometries (y=0..1).
+ * Rounded/angular sloped faces so tires genuinely climb and descend
+ * without flat pancake shapes or flat-top tree-stump cylinders.
  */
 export function buildRockGeometries() {
   function deform(
@@ -60,61 +59,55 @@ export function buildRockGeometries() {
     for (let i = 0; i < pos.count; i++) {
       pos.setY(i, (pos.getY(i) - minY) / span);
     }
-    const uv = geo.attributes.uv as T.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i),
-        y = pos.getY(i),
-        z = pos.getZ(i);
-      uv.setXY(i, x * 0.72 + z * 0.48, y * 0.9 + z * 0.36);
-    }
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     return geo;
   }
 
-  // 0: Rounded angular granite boulder (climbable sloped shoulders)
+  // 0: Full-bodied rounded angular granite boulder (climbable sloped dome)
   const boulder = deform(new T.IcosahedronGeometry(0.68, 2), (x, y, z) => {
     const f =
       1 +
-      0.19 * Math.sin(x * 5.2 + z * 3.8) +
-      0.14 * Math.cos(y * 6.1 - x * 4.2);
-    const ty = y > 0.2 ? 0.2 + (y - 0.2) * 0.46 : y < -0.22 ? -0.26 : y;
-    return [x * f * 1.18, ty, z * f * 1.0];
+      0.19 * Math.sin(x * 4.8 + z * 3.9) +
+      0.14 * Math.cos(y * 5.6 - x * 4.2);
+    const ty = y < -0.2 ? -0.28 : y * 0.92;
+    return [x * f * 1.12, ty, z * f * 0.96];
   });
 
-  // 1: Wide flat exposed bedrock slab with gently contoured crest
-  const slab = deform(new T.IcosahedronGeometry(0.95, 2), (x, y, z) => {
+  // 1: Thick contoured bedrock hump / slab (NOT a flat pancake!)
+  const slab = deform(new T.IcosahedronGeometry(0.86, 2), (x, y, z) => {
     const f =
       1 +
       0.18 * Math.sin(x * 3.4 - z * 4.1) +
-      0.1 * Math.cos(z * 5.5 + x * 2.2);
-    const ty = y > 0 ? y * 0.34 : Math.max(-0.18, y * 0.28);
-    return [x * f * 1.12, ty + 0.03 * Math.sin(x * 4.2 + z * 3.1), z * f * 0.92];
+      0.12 * Math.cos(z * 5.2 + x * 2.5);
+    const ty = y > 0 ? y * 0.62 : Math.max(-0.22, y * 0.48);
+    return [x * f * 1.1, ty + 0.05 * Math.sin(x * 3.9 + z * 3.1), z * f * 0.92];
   });
 
-  // 2: Sloped natural rock shelf / ledge (angled climb faces, zero vertical walls)
-  const step = deform(new T.IcosahedronGeometry(0.84, 2), (x, y, z) => {
+  // 2: Sloped natural angular rock ledge / shelf
+  const step = deform(new T.IcosahedronGeometry(0.8, 2), (x, y, z) => {
     const f = 1 + 0.16 * Math.sin(x * 4.6 + z * 2.9);
-    const ridge = 0.04 * Math.cos(x * 5.1) + 0.03 * Math.sin(z * 4.3);
-    const ty = y > 0.12 ? 0.16 + (y - 0.12) * 0.22 : y < -0.15 ? -0.2 : y * 0.72;
-    return [x * f * 1.24, ty + ridge, z * f * 0.96];
+    const ridge = 0.06 * Math.cos(x * 4.8) + 0.04 * Math.sin(z * 4.1);
+    const ty =
+      y > 0.14 ? 0.18 + (y - 0.14) * 0.36 : y < -0.18 ? -0.24 : y * 0.85;
+    return [x * f * 1.18, ty + ridge, z * f * 0.94];
   });
 
-  // 3: Irregular rounded trail stone / cobble
-  const cobble = deform(new T.IcosahedronGeometry(0.58, 1), (x, y, z) => {
-    const f = 1 + 0.22 * Math.sin(x * 6.4 - z * 4.2);
-    const ty = y > 0.16 ? 0.18 + (y - 0.16) * 0.48 : y < -0.2 ? -0.22 : y;
-    return [x * f * 1.16, ty, z * f * 0.9];
+  // 3: Chunky irregular mountain trail stone (protruding 3D cobble)
+  const cobble = deform(new T.IcosahedronGeometry(0.6, 1), (x, y, z) => {
+    const f = 1 + 0.22 * Math.sin(x * 5.8 - z * 4.4);
+    const ty = y < -0.22 ? -0.26 : y * 0.94;
+    return [x * f * 1.08, ty, z * f * 0.92];
   });
 
-  // 4: Wide natural boundary boulder / sloped outcrop (NO tree-stump cylinders!)
+  // 4: Wide natural sloped boundary boulder / outcrop
   const outcrop = deform(new T.IcosahedronGeometry(0.88, 2), (x, y, z) => {
     const f =
       1 +
       0.22 * Math.sin(x * 3.8 + y * 4.1) +
       0.16 * Math.cos(z * 4.9 - x * 2.7);
-    const taper = y > 0 ? 1 - y * 0.26 : 1.08;
-    const ty = y < -0.26 ? -0.32 : y * 0.86;
+    const taper = y > 0 ? 1 - y * 0.24 : 1.1;
+    const ty = y < -0.26 ? -0.32 : y * 0.88;
     return [x * f * taper * 1.15, ty, z * f * taper * 0.94];
   });
 
@@ -140,12 +133,16 @@ export function buildRockGeometries() {
   return { geos, hullVerts };
 }
 
+/**
+ * True world-space triplanar PBR rock material — completely eliminates UV stretching
+ * stripes on steep rock sides, with natural granite/soil/moss variation & wet gloss.
+ */
 export function createRockMaterial(wetUniform: { value: number }) {
   const mat = new T.MeshStandardMaterial({
     color: 0xffffff,
     map: rockMaps.Diffuse,
     normalMap: rockMaps.nor_gl,
-    normalScale: new T.Vector2(1.05, 1.05),
+    normalScale: new T.Vector2(0.95, 0.95),
     roughnessMap: rockMaps.Rough,
     roughness: 0.9,
     aoMap: rockMaps.AO,
@@ -155,59 +152,88 @@ export function createRockMaterial(wetUniform: { value: number }) {
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.rockWet = wetUniform;
+    shader.uniforms.rockAlb = { value: rockMaps.Diffuse };
+    shader.uniforms.rockNormal = { value: rockMaps.nor_gl };
+    shader.uniforms.rockRough = { value: rockMaps.Rough };
     shader.vertexShader =
       `varying vec3 vRockWorld;
-       varying float vRockH;
-       varying vec3 vRockN;\n` +
+       varying vec3 vRockWN;
+       varying float vRockH;\n` +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
          vRockH = clamp(position.y, 0.0, 1.0);
-         vRockN = normalize(normal);
          vec4 rw = modelMatrix * vec4(position, 1.0);
+         vec3 rwn = mat3(modelMatrix) * normal;
          #ifdef USE_INSTANCING
            rw = modelMatrix * instanceMatrix * vec4(position, 1.0);
-           vRockN = normalize(mat3(instanceMatrix) * normal);
+           mat3 ib=mat3(instanceMatrix);
+           vec3 corrected=normal/vec3(dot(ib[0],ib[0]),dot(ib[1],ib[1]),dot(ib[2],ib[2]));
+           rwn=mat3(modelMatrix)*ib*corrected;
          #endif
-         vRockWorld = rw.xyz;`,
+         vRockWorld = rw.xyz;
+         vRockWN = normalize(rwn);`,
       );
     shader.fragmentShader =
       `varying vec3 vRockWorld;
+       varying vec3 vRockWN;
        varying float vRockH;
-       varying vec3 vRockN;
-       uniform float rockWet;\n` +
+       uniform float rockWet;
+       uniform sampler2D rockAlb,rockNormal,rockRough;\n` +
       shader.fragmentShader
+        .replace(
+          "#include <map_fragment>",
+          `vec3 tw = pow(abs(vRockWN), vec3(4.0));
+           tw /= max(tw.x + tw.y + tw.z, 0.0001);
+           float ts = 0.62;
+           vec2 rockUV=(tw.y>max(tw.x,tw.z)?vRockWorld.xz:tw.x>tw.z?vRockWorld.zy:vRockWorld.xy)*ts;
+           vec3 tx = texture2D(rockAlb, vRockWorld.zy * ts).rgb;
+           vec3 ty = texture2D(rockAlb, vRockWorld.xz * ts).rgb;
+           vec3 tz = texture2D(rockAlb, vRockWorld.xy * ts).rgb;
+           vec3 tri = tx * tw.x + ty * tw.y + tz * tw.z;
+           diffuseColor.rgb *= tri;`,
+        )
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           // Rich natural dark granite/earth stone tone (never chalky white)
-           float macro = 0.78 + 0.22 * sin(vRockWorld.x * 0.39 + cos(vRockWorld.z * 0.34) * 1.5);
-           float strata = 0.88 + 0.12 * sin(vRockWorld.y * 9.2 + vRockWorld.x * 0.75);
-           vec3 stoneTone = vec3(0.49, 0.44, 0.38);
-           vec3 soilBase = vec3(0.29, 0.24, 0.19);
-           float dirtBlend = 1.0 - smoothstep(0.06, 0.44, vRockH);
-           float mossPatch = smoothstep(0.55, 0.92, vRockN.y) * smoothstep(0.2, 0.75, sin(vRockWorld.x * 0.9 + vRockWorld.z * 1.1));
+           float macro = 0.78 + 0.22 * sin(vRockWorld.x * 0.41 + cos(vRockWorld.z * 0.37) * 1.6);
+           float strata = 0.88 + 0.12 * sin(vRockWorld.y * 8.4 + vRockWorld.x * 0.72);
+           vec3 stoneTone = vec3(0.58, 0.55, 0.49);
+           vec3 soilBase = vec3(0.28, 0.22, 0.17);
+           float dirtBlend = 1.0 - smoothstep(0.08, 0.48, vRockH);
+           float mossPatch = smoothstep(0.58, 0.92, vRockWN.y) * smoothstep(0.25, 0.78, sin(vRockWorld.x * 0.85 + vRockWorld.z * 1.15));
            vec3 col = diffuseColor.rgb * stoneTone * macro * strata;
-           col = mix(col, col * 0.78 + soilBase * 0.35, dirtBlend * 0.72);
-           col = mix(col, vec3(0.22, 0.27, 0.16), mossPatch * 0.26);
-           diffuseColor.rgb = mix(col, col * 0.62, rockWet * 0.85);`,
+           col = mix(col, col * 0.76 + soilBase * 0.34, dirtBlend * 0.78);
+           col = mix(col, vec3(0.20, 0.26, 0.15), mossPatch * 0.28);
+           diffuseColor.rgb = mix(col, col * 0.72, rockWet * 0.85);`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
-          `#include <roughnessmap_fragment>
-           float wetGloss = rockWet * smoothstep(0.18, 0.88, vRockH) * 0.56;
+          `float roughnessFactor = roughness * texture2D(rockRough,rockUV).g;
+           float wetGloss = rockWet * smoothstep(0.2, 0.88, vRockH) * 0.56;
            roughnessFactor = mix(clamp(roughnessFactor, 0.68, 0.98), 0.32, wetGloss);`,
         );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <normal_fragment_maps>",
+      `
+      vec2 grain=texture2D(rockNormal,rockUV).xy*2.-1.;
+      vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+      vec2 ux=dFdx(rockUV),uy=dFdy(rockUV);
+      vec3 tangent=dx*uy.y-dy*ux.y, bitangent=-dx*uy.x+dy*ux.x;
+      normal=normalize(normal+.38*(tangent*grain.x/max(length(tangent),.0001)+bitangent*grain.y/max(length(bitangent),.0001)));
+    `,
+    );
   };
-  mat.customProgramCacheKey = () => "crawl-rock-pbr-v2";
+  mat.customProgramCacheKey = () => "crawl-rock-triplanar-v4";
   return mat;
 }
 
 /**
- * Generates dense, continuous, naturally climbable rock crawling gardens across:
- * 1) Dedicated Rock Crawling Annex (west of Test Yard, x=178..232, z=206..296)
- * 2) Five natural world rocky routes (Ridge Rocks, Quarry Ledges, Boulder Pass, Rocky Ford, Crown Steps)
- * Plus abundant visual-only rubble/gravel scatter for ground integration.
+ * Generates three complementary off-road rock experiences:
+ * 1) Easy Rocky Track (retained flatter stone track at x=224)
+ * 2) Dense Rough Rock Trails (tightly packed 0.18-0.38m protruding rocks for continuous suspension work)
+ * 3) Aggressive Rock Garden, Technical Boulders (+3.6m climb) & Cross-Axle Articulation Bump Course
+ * Vehicle tire diameter = 0.966m (radius = 0.483m).
  */
 export function generateRockSpecs(): {
   physical: RockSpec[];
@@ -236,34 +262,59 @@ export function generateRockSpecs(): {
     else scatter.push(spec);
   };
 
-  // --- A. DENSE ROCK CRAWLING ANNEX (x=178..232, z=206..296, y=23) ---
+  // --- A. EXPANDED ROCK CRAWLING ANNEX (x=156..236, z=204..298) ---
 
-  // Lane 1 (x=190): Dense small/medium continuous rock carpet (full 5.2m width, zero empty strip!)
-  for (let z = 285; z >= 216; z -= 1.85) {
-    for (const laneOff of [-1.7, -0.55, 0.55, 1.7]) {
-      const h = 0.14 + rng() * 0.15;
-      const w = 0.72 + rng() * 0.42;
+  // Course A (x=224): Easy Rocky Track (preserved relatively flat stone-lined track)
+  for (let z = 284; z >= 216; z -= 2.3) {
+    for (const off of [-1.2, 0, 1.2]) {
+      const h = 0.14 + rng() * 0.1;
       place(
-        rng() < 0.55 ? 3 : 1,
-        190 + laneOff + (rng() - 0.5) * 0.45,
-        z + (rng() - 0.5) * 0.7,
-        w,
+        1,
+        224 + off + (rng() - 0.5) * 0.35,
+        z + (rng() - 0.5) * 0.6,
+        0.72 + rng() * 0.35,
         h,
-        w * (0.8 + rng() * 0.35),
+        0.72 + rng() * 0.32,
         rng() * Math.PI * 2,
-        h * 0.25,
+        h * 0.3,
       );
     }
-    for (let p = 0; p < 5; p++) {
+  }
+
+  // Course B (x=209): DENSE ROUGH ROCK TRAIL (protruding 0.16..0.38m, full width, non-stop flex!)
+  for (let z = 286; z >= 212; z -= 1.65) {
+    const slots = [-1.85, -0.78, 0.25, 1.3];
+    for (let s = 0; s < slots.length; s++) {
+      const x = 209 + slots[s] + (rng() - 0.5) * 0.42;
+      const zz = z + (rng() - 0.5) * 0.62;
+      // Deliberately mix small (15-22%) and raised medium (25-40%) 3D rocks
+      const raised = (Math.floor(z) + s) % 2 === 0;
+      const protrude = raised ? 0.24 + rng() * 0.18 : 0.14 + rng() * 0.12;
+      const sy = protrude / 0.72; // bury ~28% into dirt so base never floats
+      const w = raised ? 0.78 + rng() * 0.42 : 0.58 + rng() * 0.34;
+      place(
+        raised ? (rng() < 0.5 ? 0 : 3) : 3,
+        x,
+        zz,
+        w,
+        sy,
+        w * (0.8 + rng() * 0.34),
+        rng() * Math.PI * 2,
+        sy * 0.28,
+        (rng() - 0.5) * 0.24,
+        (rng() - 0.5) * 0.24,
+      );
+    }
+    for (let p = 0; p < 4; p++) {
       place(
         3,
-        190 + (rng() - 0.5) * 7.2,
-        z + (rng() - 0.5) * 2.0,
-        0.22 + rng() * 0.26,
-        0.06 + rng() * 0.07,
-        0.2 + rng() * 0.24,
+        209 + (rng() - 0.5) * 6.8,
+        z + (rng() - 0.5) * 1.6,
+        0.2 + rng() * 0.28,
+        0.07 + rng() * 0.09,
+        0.18 + rng() * 0.25,
         rng() * Math.PI * 2,
-        0.025,
+        0.03,
         0,
         0,
         false,
@@ -271,121 +322,98 @@ export function generateRockSpecs(): {
     }
   }
 
-  // Lane 2 (x=205): Dense alternating left/right articulation moguls + wide natural boulder squeeze
-  let side = 1;
-  for (let z = 286; z >= 250; z -= 2.3) {
-    const h = 0.26 + rng() * 0.14;
-    // Tall climbable boulder directly under alternating tire track (+/-0.92m)
+  // Course C (x=193): AGGRESSIVE ROCK GARDEN + TECHNICAL BOULDERS + +3.6m CLIMB/DESCENT
+  for (let z = 286; z >= 216; z -= 2.15) {
+    const dy = ground(193, z + 0.9) - ground(193, z - 0.9);
+    const pitch = Math.atan2(dy, 1.8);
+    const side = Math.floor(z) % 2 === 0 ? 1 : -1;
+    // Primary raised climbable boulder (0.30..0.52m protruding -> 31-54% of tire dia!)
+    const proA = 0.3 + rng() * 0.22;
+    const syA = proA / 0.7;
     place(
-      side > 0 ? 0 : 2,
-      205 + side * 0.96,
+      rng() < 0.55 ? 0 : 2,
+      193 + side * (0.72 + rng() * 0.45),
       z,
-      1.28 + rng() * 0.34,
-      h,
-      1.32 + rng() * 0.32,
-      rng() * 0.8 - 0.4,
-      h * 0.22,
+      1.18 + rng() * 0.42,
+      syA,
+      1.16 + rng() * 0.38,
+      rng() * Math.PI * 2,
+      syA * 0.3,
+      pitch * 0.65 + (rng() - 0.5) * 0.16,
+      (rng() - 0.5) * 0.18,
     );
-    // Low contrasting stone on opposite side so wheels drop cleanly between peaks
+    // Secondary offset rock on opposite tire track (creates strong left/right contrast!)
+    const proB = 0.16 + rng() * 0.18;
+    const syB = proB / 0.7;
     place(
-      3,
-      205 - side * 0.98,
-      z + 0.55,
-      0.86,
-      0.12 + rng() * 0.05,
-      0.82,
-      rng() * Math.PI,
-      0.04,
+      rng() < 0.5 ? 1 : 3,
+      193 - side * (0.85 + rng() * 0.4),
+      z + 0.65,
+      0.95 + rng() * 0.38,
+      syB,
+      0.92 + rng() * 0.36,
+      rng() * Math.PI * 2,
+      syB * 0.3,
+      pitch * 0.65,
     );
-    // Center spine cobble to eliminate flat empty lane middle
-    if (rng() < 0.7) {
+  }
+  // Natural sloped boulder squeeze near north end of Course C (clear gap ~3.1m)
+  place(4, 193 - 3.1, 274, 1.45, 1.45, 1.7, rng() * Math.PI, 0.35);
+  place(4, 193 + 3.1, 274, 1.45, 1.5, 1.7, rng() * Math.PI, 0.35);
+
+  // Course D (x=176): CROSS-AXLE ARTICULATION HUMPS + MIXED BUMP COURSE
+  // Sculpted ±0.55m rollers in map.ts reinforced with protruding boulders on crests!
+  for (let z = 282; z >= 216; z -= 2.6) {
+    const crestSide = Math.sin((z - 212) * 0.44) >= 0 ? 1 : -1;
+    const pro = 0.14 + rng() * 0.16;
+    const sy = pro / 0.7;
+    place(
+      rng() < 0.5 ? 0 : 1,
+      176 + crestSide * (0.95 + (rng() - 0.5) * 0.3),
+      z,
+      1.2 + rng() * 0.35,
+      sy,
+      1.15 + rng() * 0.35,
+      rng() * Math.PI,
+      sy * 0.3,
+    );
+    // Scattered medium cobbles in opposing troughs
+    if (rng() < 0.75) {
+      const sy2 = (0.14 + rng() * 0.12) / 0.72;
       place(
-        1,
-        205 + (rng() - 0.5) * 0.45,
-        z + 1.1,
-        0.78,
-        0.14 + rng() * 0.06,
-        0.74,
+        3,
+        176 - crestSide * (0.9 + (rng() - 0.5) * 0.35),
+        z + 0.85,
+        0.72,
+        sy2,
+        0.68,
         rng() * Math.PI,
-        0.045,
+        sy2 * 0.28,
       );
     }
-    side = -side;
-  }
-  // Natural sloped boulder squeeze passage (clear width ~2.9m between wide boulders)
-  for (const bz of [246, 240.5]) {
-    place(4, 205 - 3.05, bz, 1.4, 1.35 + rng() * 0.4, 1.65, rng() * Math.PI, 0.32);
-    place(4, 205 + 3.05, bz, 1.4, 1.4 + rng() * 0.4, 1.65, rng() * Math.PI, 0.32);
-  }
-  // Dense uneven rock garden continuing after squeeze
-  for (let z = 236; z >= 216; z -= 2.15) {
-    const s = z % 2 === 0 ? -1 : 1;
-    const h = 0.24 + rng() * 0.14;
-    place(0, 205 + s * 0.88, z, 1.24, h, 1.2, rng() * Math.PI, h * 0.24);
-    place(3, 205 - s * 0.92, z + 0.5, 0.92, 0.15, 0.88, rng() * Math.PI, 0.05);
   }
 
-  // Lane 3 (x=220): Dense technical rock steps, continuous boulder garden & +3.2m steep climb
-  for (const [sz, sh] of [
-    [287, 0.22],
-    [283.5, 0.3],
-    [279.8, 0.36],
-  ] as const) {
-    place(2, 220 - 0.9, sz, 2.25, sh, 2.1, 0.08, sh * 0.22);
-    place(2, 220 + 0.9, sz + 0.35, 2.25, sh * 0.92, 2.05, -0.08, sh * 0.22);
-  }
-  // Continuous overlapping rock slabs & boulders straight up and down the steep climb mound
-  for (let z = 276; z >= 218; z -= 2.25) {
-    const dy = ground(220, z + 0.9) - ground(220, z - 0.9);
-    const pitch = Math.atan2(dy, 1.8);
-    const s = Math.floor(z) % 2 === 0 ? 1 : -1;
-    const hA = 0.22 + rng() * 0.16;
-    const hB = 0.18 + rng() * 0.14;
-    place(
-      rng() < 0.55 ? 0 : 1,
-      220 + s * (0.65 + rng() * 0.6),
-      z,
-      1.3 + rng() * 0.55,
-      hA,
-      1.3 + rng() * 0.5,
-      (rng() - 0.5) * 0.5,
-      hA * 0.28,
-      pitch * 0.72,
-    );
-    place(
-      rng() < 0.5 ? 2 : 3,
-      220 - s * (0.65 + rng() * 0.6),
-      z + 0.55,
-      1.1 + rng() * 0.45,
-      hB,
-      1.15 + rng() * 0.4,
-      (rng() - 0.5) * 0.6,
-      hB * 0.28,
-      pitch * 0.72,
-    );
-  }
-
-  // Natural wide boundary boulders along Annex perimeter (clear of west/south aprons)
-  for (let z = 211; z <= 291; z += 8.5) {
-    place(4, 179.5, z, 1.8, 1.35 + rng() * 0.75, 1.9, rng() * Math.PI, 0.42);
+  // Natural perimeter boundary boulders (clear of Test Yard west apron & Depot Road south apron)
+  for (let z = 210; z <= 292; z += 9.5) {
+    place(4, 159.5, z, 1.9, 1.35 + rng() * 0.7, 1.95, rng() * Math.PI, 0.45);
     if (z < 240 || z > 272) {
-      place(4, 231, z, 1.7, 1.2 + rng() * 0.65, 1.8, rng() * Math.PI, 0.42);
+      place(4, 234, z, 1.75, 1.2 + rng() * 0.65, 1.85, rng() * Math.PI, 0.42);
     }
   }
-  for (let x = 184; x <= 226; x += 8) {
-    place(4, x, 207.5, 2.0, 1.15 + rng() * 0.55, 1.8, rng() * Math.PI, 0.38);
+  for (let x = 166; x <= 230; x += 9) {
+    place(4, x, 206.5, 2.0, 1.15 + rng() * 0.55, 1.85, rng() * Math.PI, 0.38);
   }
-  // Abundant visual-only gravel/stone scatter filling ground between boulders
-  for (let i = 0; i < 320; i++) {
+  // Abundant visual-only gravel/stone scatter
+  for (let i = 0; i < 420; i++) {
     place(
       3,
-      181 + rng() * 48,
-      209 + rng() * 82,
-      0.16 + rng() * 0.32,
-      0.045 + rng() * 0.08,
-      0.16 + rng() * 0.28,
+      161 + rng() * 72,
+      208 + rng() * 84,
+      0.16 + rng() * 0.34,
+      0.06 + rng() * 0.11,
+      0.16 + rng() * 0.3,
       rng() * Math.PI * 2,
-      0.025,
+      0.03,
       0,
       0,
       false,
@@ -394,135 +422,138 @@ export function generateRockSpecs(): {
 
   // --- B. FIVE DENSE NATURAL WORLD ROCKY ROUTES ---
 
-  // 1. Ridge Rocks (east ridge road z=102..156, continuous staggered garden)
-  for (let z = 102; z <= 156; z += 2.6) {
+  // 1. Ridge Rocks (east ridge road z=98..158, protruding rough mountain rocks!)
+  for (let z = 98; z <= 158; z += 2.2) {
     const cx = roads(z)[2];
-    const sideSign = Math.sin(z * 0.55) > 0 ? 1 : -1;
-    const h = 0.2 + rng() * 0.18;
+    const sideSign = Math.sin(z * 0.58) > 0 ? 1 : -1;
+    const syA = (0.2 + rng() * 0.22) / 0.7;
     place(
       rng() < 0.5 ? 0 : 1,
-      cx + sideSign * (0.55 + rng() * 0.75),
+      cx + sideSign * (0.62 + rng() * 0.65),
       z,
-      1.15 + rng() * 0.55,
-      h,
-      1.1 + rng() * 0.5,
+      1.05 + rng() * 0.5,
+      syA,
+      1.05 + rng() * 0.45,
       rng() * Math.PI,
-      h * 0.28,
+      syA * 0.3,
     );
+    const syB = (0.14 + rng() * 0.16) / 0.72;
     place(
       3,
-      cx - sideSign * (0.75 + rng() * 0.65),
+      cx - sideSign * (0.72 + rng() * 0.65),
       z + 0.7,
-      0.85 + rng() * 0.4,
-      0.14 + rng() * 0.1,
-      0.8 + rng() * 0.4,
+      0.78 + rng() * 0.35,
+      syB,
+      0.75 + rng() * 0.32,
       rng() * Math.PI,
-      0.05,
-    );
-    if (Math.floor(z) % 5 === 0) {
-      place(
-        4,
-        cx - sideSign * (3.3 + rng() * 0.7),
-        z + (rng() - 0.5) * 1.4,
-        1.5,
-        0.9 + rng() * 0.55,
-        1.5,
-        rng() * Math.PI,
-        0.35,
-      );
-    }
-    for (let k = 0; k < 3; k++) {
-      place(
-        3,
-        cx + (rng() - 0.5) * 4.8,
-        z + (rng() - 0.5) * 2.4,
-        0.2 + rng() * 0.25,
-        0.06 + rng() * 0.06,
-        0.2 + rng() * 0.22,
-        rng() * Math.PI,
-        0.02,
-        0,
-        0,
-        false,
-      );
-    }
-  }
-
-  // 2. Quarry Ledges (x=-272..-232, z=-140..-114, dense stepped slabs)
-  for (let i = 0; i < 18; i++) {
-    const t = i / 17;
-    const x = -270 + t * 38 + (rng() - 0.5) * 2.4;
-    const z = -138 + t * 20 + (rng() - 0.5) * 2.4;
-    const h = 0.18 + rng() * 0.2;
-    place(
-      i % 2 === 0 ? 2 : 1,
-      x,
-      z,
-      1.35 + rng() * 0.75,
-      h,
-      1.25 + rng() * 0.6,
-      rng() * Math.PI,
-      h * 0.3,
+      syB * 0.28,
     );
   }
 
-  // 3. Boulder Pass (x=30..78, z=-94..-74, dense boulder field + natural squeeze)
+  // 2. Quarry Ledges (x=-274..-230, z=-140..-112)
   for (let i = 0; i < 20; i++) {
     const t = i / 19;
-    const x = 30 + t * 48;
-    const z = -88 + Math.sin(t * Math.PI) * 8 + (i % 2 ? 0.85 : -0.85);
-    const h = 0.22 + rng() * 0.18;
+    const x = -272 + t * 40 + (rng() - 0.5) * 2.4;
+    const z = -138 + t * 22 + (rng() - 0.5) * 2.4;
+    const sy = (0.22 + rng() * 0.24) / 0.7;
     place(
-      rng() < 0.6 ? 0 : 1,
+      i % 2 === 0 ? 2 : 0,
       x,
       z,
-      1.2 + rng() * 0.55,
-      h,
-      1.15 + rng() * 0.5,
+      1.25 + rng() * 0.6,
+      sy,
+      1.18 + rng() * 0.5,
       rng() * Math.PI,
-      h * 0.28,
+      sy * 0.3,
+    );
+  }
+
+  // 3. Boulder Pass (x=28..80, z=-94..-74, dense uneven boulder garden + squeeze)
+  for (let i = 0; i < 22; i++) {
+    const t = i / 21;
+    const x = 28 + t * 50;
+    const z = -88 + Math.sin(t * Math.PI) * 8 + (i % 2 ? 0.85 : -0.85);
+    const sy = (0.24 + rng() * 0.22) / 0.7;
+    place(
+      rng() < 0.6 ? 0 : 2,
+      x,
+      z,
+      1.12 + rng() * 0.5,
+      sy,
+      1.08 + rng() * 0.48,
+      rng() * Math.PI,
+      sy * 0.3,
     );
   }
   place(4, 52, -84 - 3.1, 1.5, 1.35, 1.7, rng() * Math.PI, 0.38);
   place(4, 52, -84 + 3.1, 1.5, 1.45, 1.7, rng() * Math.PI, 0.38);
 
-  // 4. Rocky Ford (dense submerged river cobbles & flat slabs across east ford x=110, z=-12..12)
-  for (let z = -11; z <= 11; z += 1.9) {
+  // 4. Rocky Ford (submerged rough river cobbles & humps across east ford x=110)
+  for (let z = -11; z <= 11; z += 1.85) {
     for (let k = 0; k < 2; k++) {
-      const h = 0.16 + rng() * 0.14;
+      const sy = (0.18 + rng() * 0.16) / 0.7;
       place(
-        rng() < 0.7 ? 1 : 3,
-        110 + (k === 0 ? -0.9 : 0.9) + (rng() - 0.5) * 0.9,
-        z + (rng() - 0.5) * 0.9,
-        1.05 + rng() * 0.6,
-        h,
-        1.0 + rng() * 0.55,
+        rng() < 0.6 ? 1 : 3,
+        110 + (k === 0 ? -0.92 : 0.92) + (rng() - 0.5) * 0.85,
+        z + (rng() - 0.5) * 0.85,
+        1.0 + rng() * 0.5,
+        sy,
+        0.95 + rng() * 0.45,
         rng() * Math.PI,
-        h * 0.38,
+        sy * 0.36,
       );
     }
   }
 
-  // 5. Crown Switchbacks exposed bedrock outcrops (x=-342..-298, z=-222..-186)
-  for (let i = 0; i < 16; i++) {
-    const t = i / 15;
-    const x = -340 + t * 38 + (rng() - 0.5) * 2.4;
-    const z = -220 + t * 32 + (rng() - 0.5) * 2.4;
+  // 5. Crown Switchbacks exposed protruding rock outcrops
+  for (let i = 0; i < 18; i++) {
+    const t = i / 17;
+    const x = -342 + t * 40 + (rng() - 0.5) * 2.4;
+    const z = -222 + t * 34 + (rng() - 0.5) * 2.4;
     const near = nearest(x, z);
     if (near && near.dist > near.road.width + 1.5) continue;
-    const h = 0.2 + rng() * 0.18;
+    const sy = (0.22 + rng() * 0.2) / 0.7;
     place(
-      i % 3 === 0 ? 2 : 1,
+      i % 3 === 0 ? 2 : 0,
       x,
       z,
-      1.4 + rng() * 0.7,
-      h,
-      1.3 + rng() * 0.6,
+      1.28 + rng() * 0.6,
+      sy,
+      1.2 + rng() * 0.5,
       rng() * Math.PI,
-      h * 0.32,
+      sy * 0.32,
     );
   }
 
+  // Reuse the existing climbable hulls and streamed collision activation.
+  for (const [lo, hi, kind, height] of [
+    [0.36, 0.4, 3, 0.22],
+    [0.62, 0.65, 1, 0.32],
+    [0.89, 0.92, 2, 0.38],
+  ] as const) {
+    for (
+      let i = Math.floor(highlandTrail.points.length * lo);
+      i < highlandTrail.points.length * hi;
+      i += 2
+    ) {
+      const p = highlandTrail.points[i],
+        next = highlandTrail.points[i + 1];
+      const yaw = Math.atan2(next.x - p.x, next.z - p.z);
+      for (const side of [-1, 1]) {
+        const off = side * (0.85 + rng() * 0.25);
+        place(
+          kind,
+          p.x + Math.cos(yaw) * off,
+          p.z - Math.sin(yaw) * off,
+          0.8 + rng() * 0.35,
+          height * (side === (i % 4 ? 1 : -1) ? 1 : 0.6),
+          1.3,
+          yaw,
+          0.02,
+        );
+      }
+    }
+  }
   return { physical, scatter };
 }
 
@@ -541,8 +572,14 @@ export function rockSystem(
   const color = new T.Color();
   const rng = random(4409);
 
-  for (let k = 0; k < 5; k++) {
-    const list = [...physical, ...scatter].filter((r) => r.kind === k);
+  const renderCells = new Map<string, RockSpec[]>();
+  for (const r of [...physical, ...scatter]) {
+    const key = [r.kind, Math.floor(r.x / 96), Math.floor(r.z / 96)].join(",");
+    if (!renderCells.has(key)) renderCells.set(key, []);
+    renderCells.get(key)!.push(r);
+  }
+  for (const list of renderCells.values()) {
+    const k = list[0].kind;
     if (!list.length) continue;
     const im = new T.InstancedMesh(geos[k], mat, list.length);
     list.forEach((r, i) => {
@@ -601,6 +638,14 @@ export function rockSystem(
     if (Math.hypot(p.x - lastX, p.z - lastZ) < 10) return;
     lastX = p.x;
     lastZ = p.z;
+    for (const mesh of meshes) {
+      const bounds = mesh.boundingSphere!;
+      const distance =
+        Math.hypot(p.x - bounds.center.x, p.z - bounds.center.z) -
+        bounds.radius;
+      mesh.visible = distance < 500;
+      mesh.castShadow = distance < 90;
+    }
     for (const c of chunks) {
       const dist = Math.hypot(p.x - c.x, p.z - c.z);
       if (dist < 105 && !c.live.length) {

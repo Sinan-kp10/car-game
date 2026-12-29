@@ -13,10 +13,17 @@ import {
   size,
   start,
   elevations,
+  mountainElevations,
+  mountainRows,
+  mountainNorth,
+  step,
 } from "../world/map.ts";
 export const dt = 1 / 120,
   radius = 0.483,
-  ratios = [-3.54, 0, 3.8, 2.25, 1.57, 1.13, 0.86, 0.69];
+  ratios = [-4.49, 0, 5.13, 2.63, 1.53, 1, 0.81, 0.72];
+// D478 6-speed manual ratios; 5.38 axles match the 38-inch visual/physical tires (r=0.483m).
+// https://www.quadratec.com/blogs/news/2018-jeep-wrangler-specifications
+export const finalDrive = 5.38, lowRange = 2.72;
 // Precomputed circular tire-arc contact offsets: [longitudinal m, arc drop m]
 const tireArc: [number, number][] = [0.22, -0.22, 0.34, -0.34].map((s) => [
   s,
@@ -125,6 +132,7 @@ export class Drive {
   }
   syncObstacles = () => {};
   heights = elevations();
+  mountainHeights = mountainElevations();
   constructor() {
     const heights = this.heights;
     const w = this.world;
@@ -134,6 +142,14 @@ export class Drive {
     );
     w.createCollider(
       R.ColliderDesc.cuboid(2.65, 0.14, 9).setTranslation(0, 1.53, 0),
+    );
+    w.createCollider(
+      R.ColliderDesc.heightfield(
+        mountainRows,
+        n,
+        this.mountainHeights,
+        new V(size, 1, mountainRows * step),
+      ).setTranslation(0, 0, mountainNorth + (mountainRows * step) / 2),
     );
     this.body = w.createRigidBody(
       R.RigidBodyDesc.dynamic()
@@ -246,7 +262,7 @@ export class Drive {
     if (
       this.manual &&
       next !== 0 &&
-      (Math.abs(this.speed * ratios[next + 1] * 4.1 * (this.low ? 2.42 : 1)) *
+      (Math.abs(this.speed * ratios[next + 1] * finalDrive * (this.low ? lowRange : 1)) *
         9.55) /
         radius >
         torqueCutoff
@@ -303,7 +319,7 @@ export class Drive {
     );
     const ratio = this.selecting
       ? 0
-      : ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
+      : ratios[this.gear + 1] * finalDrive * (this.low ? lowRange : 1);
     this.clutch = this.selecting ? 0 : Math.min(1, this.clutch + dt / 0.18);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
@@ -311,7 +327,7 @@ export class Drive {
       (clamp(
         ratio
           ? (Math.abs(speed * ratio) * 9.55) / radius +
-              this.throttle * (600 + slip * 1700)
+              this.throttle * (600 * (1 - this.clutch) + slip * 1700)
           : 850 + this.throttle * 5250,
         850,
         maxRpm,
@@ -552,7 +568,7 @@ export class Drive {
     if (
       p.y < (p.z > 448 ? -340 : -10) ||
       Math.abs(p.x) > 422 ||
-      p.z < -422 ||
+      p.z < mountainNorth + 26 ||
       p.z > 422
     )
       this.recover();

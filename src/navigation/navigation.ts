@@ -2,8 +2,8 @@ import { bends, sites, pass, region } from "../world/valley.ts";
 import { trials } from "../world/trials";
 import { Guide, distanceXZ, junctions } from "./gps.ts";
 import { trails, bridges } from "../world/network.ts";
-import { half, projection, type Point } from "./atlas";
-import { size, clamp, stream } from "../world/map";
+import { size, half, projection, type Point } from "./atlas";
+import { clamp, stream } from "../world/map";
 import { spawn, type Drive } from "../vehicle/drive";
 import {
   createElement,
@@ -15,6 +15,8 @@ import {
 } from "lucide";
 import "./navigation.css";
 const landmarks: [number, number, string][] = [
+  [-280, -410, "HIGHLAND PASS ENTRANCE"],
+  [170, -960, "HIGHLAND VIEWPOINT"],
   [-247, -351, "▲ CROWN SUMMIT"],
   [-305, 199, "LOG CAMP"],
   [278, 263, "TEST YARD"],

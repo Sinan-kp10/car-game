@@ -16,13 +16,7 @@ export function roads(z: number) {
 }
 
 export type Ground =
-  | "asphalt"
-  | "dirt"
-  | "grass"
-  | "rock"
-  | "sand"
-  | "gravel"
-  | "concrete";
+  "asphalt" | "dirt" | "grass" | "rock" | "sand" | "gravel" | "concrete";
 export type Point = { x: number; z: number };
 type Anchor = [number, number, number];
 export type Trail = {
@@ -39,7 +33,7 @@ export const park = (x: number, z: number, extra: number) =>
 export const mudAnnex = (x: number, z: number, extra: number) =>
   Math.abs(x - 349) <= 22 + extra && Math.abs(z - 256) <= 50 + extra;
 export const rockAnnex = (x: number, z: number, extra: number) =>
-  Math.abs(x - 205) <= 27 + extra && Math.abs(z - 251) <= 45 + extra;
+  Math.abs(x - 196) <= 40 + extra && Math.abs(z - 251) <= 47 + extra;
 export const bridges = [
   { x: 0, width: 2.65 },
   { x: -318, width: 1.93 },
@@ -295,6 +289,58 @@ trail(
   [300, 306, 23],
 );
 trail("Spine Ramp", "concrete", 3.3, 3, [278, 306, 23], [278, 206, 23]);
+// Surveyed straights and 24m-radius hairpins keep grades bounded.
+const highlandPoints: Vector3[] = [];
+let expeditionLength = 0;
+function survey(x: number, z: number) {
+  const prev = highlandPoints.at(-1);
+  if (prev) expeditionLength += Math.hypot(x - prev.x, z - prev.z);
+  highlandPoints.push(new Vector3(x, 110 + expeditionLength * 0.105, z));
+}
+for (let leg = 0; leg < 9; leg++) {
+  const direction = leg % 2 === 0 ? 1 : -1;
+  const z = -520 - leg * 48;
+  for (let j = leg ? 1 : 0; j <= 80; j++) survey(direction * (-120 + j * 3), z);
+  if (leg < 8)
+    for (let j = 1; j <= 24; j++) {
+      const a = (j / 24) * Math.PI;
+      survey(direction * (120 + 24 * Math.sin(a)), z - 24 + 24 * Math.cos(a));
+    }
+}
+export const highlandSummit = {
+  x: 170,
+  z: -960,
+  y: highlandPoints.at(-1)!.y + 8,
+};
+trail(
+  "Highland Approach",
+  "dirt",
+  4.2,
+  1,
+  [-247, -351, 98],
+  [-280, -410, 102],
+  [-270, -470, 106],
+  [-180, -520, 108],
+  [-120, -520, 110],
+);
+trails.push({
+  id: trails.length,
+  name: "Highland Pass",
+  type: "dirt",
+  width: 3.5,
+  grade: 2,
+  points: highlandPoints,
+});
+trail(
+  "Highland Viewpoint",
+  "gravel",
+  4.5,
+  1,
+  [120, -904, highlandPoints.at(-1)!.y],
+  [155, -930, highlandSummit.y - 3],
+  [highlandSummit.x, highlandSummit.z, highlandSummit.y],
+);
+export const highlandTrail = trails.find((t) => t.name === "Highland Pass")!;
 // Index only additional trails for terrain queries. The original road functions remain analytic.
 type Segment = {
   road: Trail;
@@ -305,7 +351,7 @@ type Segment = {
   len: number;
   along: number;
 };
-const cells: Segment[][] = Array.from({ length: 64 * 64 }, () => []);
+const cells = new Map<string, Segment[]>();
 const cell = (v: number) => Math.floor(v / 16) + 32;
 for (const road of trails.slice(3)) {
   let along = 0;
@@ -325,20 +371,24 @@ for (const road of trails.slice(3)) {
         let Z = cell(Math.min(a.z, b.z) - 16);
         Z <= cell(Math.max(a.z, b.z) + 16);
         Z++
-      )
-        cells[X * 64 + Z].push(seg);
+      ) {
+        const key = `${X},${Z}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key)!.push(seg);
+      }
     along += len;
   }
 }
-export function nearest(x: number, z: number) {
+export function nearest(x: number, z: number, includeHighland = true) {
   let best = 256,
     hit: Segment | undefined,
     f = 0;
-  const list = cells[cell(x) * 64 + cell(z)];
+  const list = cells.get(`${cell(x)},${cell(z)}`);
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
-    const s = list[i],
-      u = x - s.a.x,
+    const s = list[i];
+    if (!includeHighland && s.road.name.startsWith("Highland")) continue;
+    const u = x - s.a.x,
       v = z - s.a.z,
       t = clamp((s.dx * u + s.dz * v) / (s.len * s.len), 0, 1);
     const ds = (u - s.dx * t) ** 2 + (v - s.dz * t) ** 2;

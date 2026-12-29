@@ -60,9 +60,9 @@ export function suv(model?: T.Object3D) {
       if (material.name.startsWith("bodypaint")) {
         const paint = new T.MeshPhysicalMaterial();
         T.MeshStandardMaterial.prototype.copy.call(paint, material);
-        paint.clearcoat = 0.96;
-        paint.clearcoatRoughness = 0.09;
-        paint.envMapIntensity = 1.15;
+        paint.clearcoat = 0.82;
+        paint.clearcoatRoughness = 0.16;
+        paint.envMapIntensity = 1.0;
         material = paint;
       }
       if (material.name === "interior_part") {
@@ -80,7 +80,7 @@ export function suv(model?: T.Object3D) {
       }
       if (material.name.startsWith("tyre")) {
         material = material.clone();
-        material.metalness = 0.03;
+        material.metalness = 0;
         material.roughness = 0.78;
         material.envMapIntensity = 0.65;
         tyreMats.push({ mat: material, base: material.color.clone() });

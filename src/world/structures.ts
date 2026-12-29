@@ -1,5 +1,5 @@
 ﻿import { Quaternion, Euler } from "three";
-import { bridges, trails } from "./network.ts";
+import { bridges, trails, highlandSummit } from "./network.ts";
 import { ground } from "./map.ts";
 type Finish = "wood" | "iron" | "amber" | "cement" | "brick" | "stone";
 type Piece = {
@@ -259,3 +259,58 @@ for (const id of [4, 6, 7, 9, 13, 19, 20]) {
     );
   }
 }
+
+// Three closed sides and a split southern fence leave the summit approach open.
+for (const side of [-1, 1]) {
+  for (let z = -16; z <= 16; z += 4)
+    part(
+      "wood",
+      highlandSummit.x + side * 20,
+      highlandSummit.y + 0.8,
+      highlandSummit.z + z,
+      0.3,
+      1.9,
+      0.3,
+    );
+  for (const h of [0.5, 1.3])
+    part(
+      "wood",
+      highlandSummit.x + side * 20,
+      highlandSummit.y + h,
+      highlandSummit.z,
+      0.22,
+      0.2,
+      34,
+    );
+}
+for (let x = -20; x <= 20; x += 4)
+  part(
+    "wood",
+    highlandSummit.x + x,
+    highlandSummit.y + 0.8,
+    highlandSummit.z - 17,
+    0.3,
+    1.9,
+    0.3,
+  );
+for (const h of [0.5, 1.3])
+  part(
+    "wood",
+    highlandSummit.x,
+    highlandSummit.y + h,
+    highlandSummit.z - 17,
+    40,
+    0.2,
+    0.22,
+  );
+for (const side of [-1, 1])
+  for (const h of [0.5, 1.3])
+    part(
+      "wood",
+      highlandSummit.x + side * 15,
+      highlandSummit.y + h,
+      highlandSummit.z + 17,
+      10,
+      0.2,
+      0.22,
+    );

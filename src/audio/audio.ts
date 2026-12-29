@@ -48,7 +48,10 @@ function makeNoiseBuffer(
   }
 
   // Equal-power loop seam crossfade (200 ms) so looped buffers never click
-  const fade = Math.min(Math.floor(ctx.sampleRate * 0.2), Math.floor(len * 0.1));
+  const fade = Math.min(
+    Math.floor(ctx.sampleRate * 0.2),
+    Math.floor(len * 0.1),
+  );
   for (let i = 0; i < len; i++) {
     let s = raw[i];
     if (i < fade) {
@@ -61,15 +64,14 @@ function makeNoiseBuffer(
   return buffer;
 }
 
-// 6 real recorded CC0 internal-combustion engine loops (domasx2, OpenGameArt, public domain)
-// Ordered ascending by natural recording pitch/RPM for smooth equal-power crossfading.
+// Restore the earlier recorded car loops (domasx2, OpenGameArt, CC0).
 const ENGINE_BANDS = [
-  { file: "idle.wav", rpm: 850, baseRate: 0.80 },
-  { file: "low.wav", rpm: 1650, baseRate: 0.78 },
-  { file: "low_mid.wav", rpm: 2450, baseRate: 0.84 },
-  { file: "mid.wav", rpm: 3350, baseRate: 0.92 },
-  { file: "mid_high.wav", rpm: 4400, baseRate: 1.02 },
-  { file: "high.wav", rpm: 5600, baseRate: 1.12 },
+  { file: "idle.wav", rpm: 850, baseRate: 1 },
+  { file: "low.wav", rpm: 1650, baseRate: 1 },
+  { file: "low_mid.wav", rpm: 2450, baseRate: 1 },
+  { file: "mid.wav", rpm: 3350, baseRate: 1 },
+  { file: "mid_high.wav", rpm: 4400, baseRate: 1 },
+  { file: "high.wav", rpm: 5600, baseRate: 1 },
 ] as const;
 
 export class AudioBus {
@@ -128,11 +130,29 @@ export class AudioBus {
   private susp = this.channel(210, undefined, this.brownNoise, "lowpass", 0.7);
 
   // --- Multi-Layer Fluid Water Interaction ---
-  private waterWake = this.channel(260, undefined, this.brownNoise, "lowpass", 0.65);
-  private waterSpray = this.channel(1150, undefined, this.pinkNoise, "bandpass", 0.8);
+  private waterWake = this.channel(
+    260,
+    undefined,
+    this.brownNoise,
+    "lowpass",
+    0.65,
+  );
+  private waterSpray = this.channel(
+    1150,
+    undefined,
+    this.pinkNoise,
+    "bandpass",
+    0.8,
+  );
   private waterMod = this.ctx.createOscillator();
   private waterModG = this.ctx.createGain();
-  private riverAmb = this.channel(520, undefined, this.pinkNoise, "bandpass", 0.55);
+  private riverAmb = this.channel(
+    520,
+    undefined,
+    this.pinkNoise,
+    "bandpass",
+    0.55,
+  );
 
   // --- Weather Rain Audio (preserved untouched) ---
   private rainGain = (() => {
@@ -207,14 +227,17 @@ export class AudioBus {
     // Warm SUV exhaust body EQ + dynamic load-responsive lowpass
     this.engBody.type = "lowshelf";
     this.engBody.frequency.value = 140;
-    this.engBody.gain.value = 5.5;
+    this.engBody.gain.value = 1.5;
 
     this.engFilter.type = "lowpass";
     this.engFilter.frequency.value = 650;
     this.engFilter.Q.value = 0.65;
 
     this.engGain.gain.value = 0;
-    this.engBody.connect(this.engFilter).connect(this.engGain).connect(this.master);
+    this.engBody
+      .connect(this.engFilter)
+      .connect(this.engGain)
+      .connect(this.master);
 
     void this.loadEngineSamples();
 
@@ -236,14 +259,56 @@ export class AudioBus {
           const res = await fetch(`./assets/audio/engine/${band.file}`);
           if (!res.ok) throw new Error(`HTTP ${res.status} for ${band.file}`);
           const buf = await c.decodeAudioData(await res.arrayBuffer());
+          // Remove DC, balance source loudness, and overlap the wrap boundary.
+          const fade = Math.min(
+            Math.floor(buf.sampleRate * 0.08),
+            Math.floor(buf.length / 8),
+          );
+          const loop = c.createBuffer(
+            buf.numberOfChannels,
+            buf.length - fade,
+            buf.sampleRate,
+          );
+          let energy = 0,
+            peak = 0;
+          for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+            const data = buf.getChannelData(ch),
+              out = loop.getChannelData(ch);
+            let mean = 0;
+            for (const value of data) mean += value;
+            mean /= data.length;
+            for (let i = 0; i < out.length; i++) {
+              const t = i < fade ? i / fade : 1;
+              out[i] =
+                i < fade
+                  ? (data[out.length + i] - mean) * (1 - t) +
+                    (data[i] - mean) * t
+                  : data[i] - mean;
+              energy += out[i] * out[i];
+              peak = Math.max(peak, Math.abs(out[i]));
+            }
+          }
+          const scale = Math.min(
+            0.9 / Math.max(peak, 0.001),
+            2,
+            0.13 /
+              Math.max(
+                0.001,
+                Math.sqrt(energy / (loop.length * loop.numberOfChannels)),
+              ),
+          );
+          for (let ch = 0; ch < loop.numberOfChannels; ch++) {
+            const out = loop.getChannelData(ch);
+            for (let i = 0; i < out.length; i++) out[i] *= scale;
+          }
           const src = c.createBufferSource();
-          src.buffer = buf;
+          src.buffer = loop;
           src.loop = true;
           src.playbackRate.value = band.baseRate;
           const gain = c.createGain();
           gain.gain.value = 0;
           src.connect(gain).connect(this.engBody);
-          // Stagger start phase slightly so crossfaded bands never phase-cancel
+          // Independent source phases avoid synchronized loop seams
           src.start(0, Math.random() * buf.duration * 0.5);
           return { src, gain, rpm: band.rpm, baseRate: band.baseRate };
         }),
@@ -255,7 +320,12 @@ export class AudioBus {
     }
   }
 
-  private splash(intensity: number, duration: number, startHz: number, endHz: number) {
+  private splash(
+    intensity: number,
+    duration: number,
+    startHz: number,
+    endHz: number,
+  ) {
     // Hard concurrency & cooldown cap prevents overlapping distortion/crackling
     if (this.activeSplashes >= 4 || intensity <= 0.01) return;
     const c = this.ctx,
@@ -270,7 +340,10 @@ export class AudioBus {
     filter.type = "bandpass";
     filter.Q.value = 1.05;
     filter.frequency.setValueAtTime(startHz, t);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(120, endHz), t + duration);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(120, endHz),
+      t + duration,
+    );
 
     const g = c.createGain();
     g.gain.setValueAtTime(0.0001, t);
@@ -334,7 +407,10 @@ export class AudioBus {
       e *= 0.87;
     }
     const t = this.ctx.currentTime;
-    const dt = Math.min(0.1, Math.max(0.004, this.lastMixTime ? t - this.lastMixTime : 0.016));
+    const dt = Math.min(
+      0.1,
+      Math.max(0.004, this.lastMixTime ? t - this.lastMixTime : 0.016),
+    );
     this.lastMixTime = t;
     const v = Math.min(1, Math.abs(d.speed) / 18);
     const absSpeed = Math.abs(d.speed);
@@ -345,66 +421,64 @@ export class AudioBus {
     this.rpmSmooth += (d.rpm - this.rpmSmooth) * (1 - Math.exp(-dt * 11));
     const rpmNorm = Math.min(1, Math.max(0, (this.rpmSmooth - 800) / 5200));
     const targetLoad = d.selecting ? d.throttle * 0.45 : d.throttle;
-    this.loadSmooth += (targetLoad - this.loadSmooth) * (1 - Math.exp(-dt * 8.5));
+    this.loadSmooth +=
+      (targetLoad - this.loadSmooth) * (1 - Math.exp(-dt * 8.5));
 
     if (this.gear !== d.gear) {
-      this.tone(108, 0.085 * e, 0.13, 56);
       this.shiftDip = 0.38;
       this.gear = d.gear;
     }
     this.shiftDip = Math.max(0, this.shiftDip - dt * 2.1);
 
-    // Equal-power crossfade across the 6 recorded CC0 engine RPM loops
-    if (this.engLayers.length > 0) {
+    // Only adjacent RPM recordings contribute; no layered construction-engine drone.
+    if (this.engLayers.length === ENGINE_BANDS.length) {
+      let band = 0;
+      while (
+        band < this.engLayers.length - 2 &&
+        this.rpmSmooth > this.engLayers[band + 1].rpm
+      )
+        band++;
+      const lo = this.engLayers[band],
+        hi = this.engLayers[band + 1];
+      const fraction = Math.max(
+        0,
+        Math.min(1, (this.rpmSmooth - lo.rpm) / (hi.rpm - lo.rpm)),
+      );
       for (let i = 0; i < this.engLayers.length; i++) {
         const layer = this.engLayers[i];
-        const prevRpm = i > 0 ? this.engLayers[i - 1].rpm : 0;
-        const nextRpm =
-          i < this.engLayers.length - 1 ? this.engLayers[i + 1].rpm : 7200;
-
-        let w = 0;
-        if (this.rpmSmooth <= layer.rpm) {
-          w =
-            i === 0
-              ? 1
-              : Math.max(0, (this.rpmSmooth - prevRpm) / (layer.rpm - prevRpm));
-        } else {
-          w =
-            i === this.engLayers.length - 1
-              ? 1
-              : Math.max(0, (nextRpm - this.rpmSmooth) / (nextRpm - layer.rpm));
-        }
-        // Equal-power window keeps perceived loudness completely even during blends
-        const layerGain = Math.sin(w * Math.PI * 0.5);
-        set(layer.gain.gain, layerGain, 0.05);
-
-        // Gentle pitch tracking around each sample's native RPM (capped 0.72..1.38x)
-        const ratio = Math.min(
-          1.38,
-          Math.max(0.72, layer.baseRate * (0.85 + 0.15 * (this.rpmSmooth / layer.rpm))),
+        const weight =
+          i === band
+            ? Math.cos((fraction * Math.PI) / 2)
+            : i === band + 1
+              ? Math.sin((fraction * Math.PI) / 2)
+              : 0;
+        set(layer.gain.gain, weight, 0.1);
+        set(
+          layer.src.playbackRate,
+          Math.max(
+            0.86,
+            Math.min(1.16, Math.pow(this.rpmSmooth / layer.rpm, 0.28)),
+          ),
+          0.09,
         );
-        set(layer.src.playbackRate, ratio, 0.045);
       }
-
-      // Dynamic exhaust lowpass & body warmth respond smoothly to throttle load and cabin view
-      const minCut = inside ? 320 : 460;
-      const maxCut = inside ? 1150 : 2100;
+      const minCut = inside ? 240 : 320;
+      const maxCut = inside ? 1300 : 2200;
       set(
         this.engFilter.frequency,
-        minCut + rpmNorm * (maxCut - minCut) * (0.48 + 0.52 * this.loadSmooth),
+        minCut + rpmNorm * (maxCut - minCut) * (0.45 + 0.55 * this.loadSmooth),
         0.065,
       );
-      set(this.engBody.gain, (inside ? 6.5 : 5.2) + this.loadSmooth * 2.5, 0.08);
+      set(this.engBody.gain, 1.5 + this.loadSmooth * 1.5, 0.08);
 
-      // Natural level envelope: warm idle, stronger loaded climbing, slight shift lift
       const lowBoost = d.low ? 1.1 : 1;
       const engLevel =
-        (0.16 + 0.11 * rpmNorm + 0.16 * this.loadSmooth) *
+        (0.19 + 0.07 * rpmNorm + 0.11 * this.loadSmooth) *
         lowBoost *
-        (1 - this.shiftDip * 0.28) *
+        (1 - this.shiftDip * 0.26) *
         e *
         (inside ? 0.86 : 1);
-      set(this.engGain.gain, Math.min(0.46, engLevel), 0.055);
+      set(this.engGain.gain, Math.min(0.36, engLevel), 0.055);
     }
 
     // --- 2. Non-Water Surface Road Noise (never jumps to 3500 Hz static!) ---
@@ -444,7 +518,11 @@ export class AudioBus {
       dryWheel && dryWheel.kind === "rock"
         ? Math.min(0.15, Math.max(v, dryWheel.slip) * 0.18)
         : 0;
-    set(this.road.g, dryWheel ? (v * 0.22 + squelch + rockRumble) * e : 0, 0.065);
+    set(
+      this.road.g,
+      dryWheel ? (v * 0.22 + squelch + rockRumble) * e : 0,
+      0.065,
+    );
 
     // --- 3. Multi-Layer Fluid Water Interaction (preserved from prior fix) ---
     let wetCount = 0;
@@ -507,15 +585,22 @@ export class AudioBus {
     const moveFactor = Math.min(1, Math.max(0, (absSpeed - 0.18) / 9));
 
     const wTau = wetFrac > this.waterSmooth ? 0.08 : 0.26;
-    this.waterSmooth += (wetFrac - this.waterSmooth) * (1 - Math.exp(-dt / wTau));
-    this.depthSmooth += (avgDepth - this.depthSmooth) * (1 - Math.exp(-dt / 0.15));
+    this.waterSmooth +=
+      (wetFrac - this.waterSmooth) * (1 - Math.exp(-dt / wTau));
+    this.depthSmooth +=
+      (avgDepth - this.depthSmooth) * (1 - Math.exp(-dt / 0.15));
 
     const wakeGain =
       this.waterSmooth *
-      (0.015 * this.depthSmooth + moveFactor * (0.09 + 0.14 * this.depthSmooth)) *
+      (0.015 * this.depthSmooth +
+        moveFactor * (0.09 + 0.14 * this.depthSmooth)) *
       e *
       (inside ? 0.62 : 1);
-    set(this.waterWake.f, 180 + moveFactor * 360 + this.depthSmooth * 120, 0.09);
+    set(
+      this.waterWake.f,
+      180 + moveFactor * 360 + this.depthSmooth * 120,
+      0.09,
+    );
     set(this.waterWake.g, Math.min(0.22, wakeGain), 0.1);
 
     const puddleSpray = puddleMax * Math.min(1, absSpeed / 10) * 0.55;

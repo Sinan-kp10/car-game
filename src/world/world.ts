@@ -1,6 +1,7 @@
 import { texturedDetail } from "../rendering/surfaces";
 import { waterSurface } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
+import { highlandSummit } from "./network.ts";
 import { structures } from "./structures.ts";
 
 import { populate } from "./obstacles.ts";
@@ -8,6 +9,7 @@ import * as T from "three";
 
 import {
   pools,
+  mountainRows,
   size,
   n,
   step,
@@ -80,6 +82,16 @@ export function landscape(
   };
   texturedDetail(terrain, "forest_ground_04", 0.65, 3.2);
   const chunks: T.Mesh[] = [];
+  const overview: { id: number; detail?: T.Mesh }[] = [];
+  const tileCount = (n / 40) * ((n + mountainRows) / 40);
+  const farTerrain = new T.BatchedMesh(
+    tileCount,
+    tileCount * 121,
+    tileCount * 600,
+    terrain,
+  );
+  farTerrain.receiveShadow = true;
+  scene.add(farTerrain);
   const B = 40;
   const ids = [1, 2, 4].map((stride) => {
     const a = [];
@@ -112,7 +124,51 @@ export function landscape(
     return new T.Uint16BufferAttribute(a, 1);
   });
   for (let X = 0; X < n; X += B)
-    for (let Z = 0; Z < n; Z += B) {
+    for (let Z = -mountainRows; Z < n; Z += B) {
+      const sample = (i: number, j: number) =>
+        Z < 0
+          ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
+          : d.heights[i * (n + 1) + j];
+      // Permanent coarse coverage prevents empty valleys beyond the detailed stream.
+      const coarse = new T.BufferGeometry(),
+        cp: number[] = [],
+        cc: number[] = [],
+        ci: number[] = [],
+        ct: number[] = [];
+      for (let i = 0; i <= 10; i++)
+        for (let j = 0; j <= 10; j++) {
+          const x = (X + i * 4) * step - size / 2,
+            z = (Z + j * 4) * step - size / 2;
+          const h = sample(X + i * 4, Z + j * 4),
+            m = materials(x, z);
+          cp.push(x, h, z);
+          cc.push(
+            m.grass,
+            m.mud,
+            Math.max(m.stone, smooth(h, 85, 125) * (Z < 0 ? m.grass : 1)),
+          );
+          ct.push(m.d);
+          if (i < 10 && j < 10) {
+            const k = i * 11 + j;
+            ci.push(k, k + 1, k + 11, k + 1, k + 12, k + 11);
+          }
+        }
+      coarse.setAttribute("position", new T.Float32BufferAttribute(cp, 3));
+      coarse.setAttribute("color", new T.Float32BufferAttribute(cc, 3));
+      coarse.setAttribute("rut", new T.Float32BufferAttribute(ct, 1));
+      coarse.setAttribute(
+        "sand",
+        new T.Float32BufferAttribute(new Float32Array(ct.length), 1),
+      );
+      coarse.setIndex(ci);
+      coarse.computeVertexNormals();
+      coarse.computeBoundingSphere();
+      const distantTile = {
+        id: farTerrain.addInstance(farTerrain.addGeometry(coarse)),
+        detail: undefined as T.Mesh | undefined,
+      };
+      coarse.dispose();
+      overview.push(distantTile);
       stream.add(
         (X + B / 2) * step - size / 2,
         (Z + B / 2) * step - size / 2,
@@ -122,18 +178,22 @@ export function landscape(
             colors = [],
             sand = [],
             tracks = [];
+          const height = (i: number, j: number) =>
+            Z < 0
+              ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
+              : d.heights[i * (n + 1) + j];
           for (let i = 0; i <= B; i++)
             for (let j = 0; j <= B; j++) {
               const x = (X + i) * step - size / 2,
                 z = (Z + j) * step - size / 2,
-                h = d.heights[(X + i) * (n + 1) + Z + j];
+                h = height(X + i, Z + j);
               pos.push(x, h, z);
               const m = materials(x, z),
-                offset = (X + i) * (n + 1) + Z + j,
                 slope =
                   Math.hypot(
-                    d.heights[offset + (X + i < n ? n + 1 : -n - 1)] - h,
-                    d.heights[offset + (Z + j < n ? 1 : -1)] - h,
+                    height(X + i + (X + i < n ? 1 : -1), Z + j) - h,
+                    height(X + i, Z + j + (Z + j < (Z < 0 ? 0 : n) ? 1 : -1)) -
+                      h,
                   ) / step;
               sand.push(m.sand);
               tracks.push(m.d);
@@ -143,7 +203,7 @@ export function landscape(
                 Math.max(
                   m.stone,
                   smooth(slope, 0.52, 1.04),
-                  smooth(h, 85, 125),
+                  smooth(h, 85, 125) * (Z < 0 ? m.grass : 1),
                 ),
               );
             }
@@ -158,6 +218,7 @@ export function landscape(
           mesh.receiveShadow = true;
           scene.add(mesh);
           chunks.push(mesh);
+          distantTile.detail = mesh;
         },
       );
     }
@@ -193,6 +254,47 @@ export function landscape(
     for (let i = -8; i <= 8; i += 2)
       plank(s * 2.54, 1, i, 0.21, 3, 0.21, posts);
     plank(s * 2.54, 2.46, 0, 0.17, 0.12, 18);
+  }
+  for (const [x, z, title, subtitle] of [
+    [-286, -407, "WELCOME TO HIGHLAND PASS", "SUMMIT 3 km  /  KEEP LEFT"],
+    [-187, -526, "HIGHLAND PASS  >", "4WD HIGH  /  LOW RANGE IN MUD"],
+    [170, -972, "HIGHLAND VIEWPOINT", "PARK HERE  /  DESCEND IN LOW GEAR"],
+  ] as const) {
+    const y = ground(x, z);
+    for (const side of [-1, 1])
+      plank(x + side * 2.4, y + 1.5, z, 0.22, 3.3, 0.22, posts);
+    plank(x, y + 2.5, z, 5.5, 1.35, 0.2);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#65462c";
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.strokeStyle = "#765137";
+    for (let i = 0; i < 30; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * 9);
+      ctx.lineTo(1024, i * 9 + 3);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f1e3bc";
+    ctx.font = "bold 46px sans-serif";
+    ctx.fillText(title, 512, 104);
+    ctx.font = "28px sans-serif";
+    ctx.fillText(subtitle, 512, 177);
+    const tex = new T.CanvasTexture(canvas);
+    tex.colorSpace = T.SRGBColorSpace;
+    const label = new T.Mesh(
+      new T.PlaneGeometry(5.3, 1.23),
+      new T.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.85,
+        side: T.DoubleSide,
+      }),
+    );
+    label.position.set(x, y + 2.5, z + 0.106);
+    props.add(label);
   }
   const labelsCache = new Map<string, T.MeshStandardMaterial>();
   const board = new T.BoxGeometry(2.46, 0.43, 0.102);
@@ -235,69 +337,70 @@ export function landscape(
         props.add(sign);
       });
     }
-  // Mud Annex signs connecting east of Test Yard (x=326..370)
-  for (const [lx, lz, title] of [
-    [326, 296, "MUD ANNEX  →"],
-    [340, 305, "DEEP MUD TRENCH"],
-    [358, 305, "MUDDY CLIMB"],
-  ] as const) {
-    const sy = ground(lx, lz);
-    plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
-    let material = labelsCache.get(title);
-    if (!material) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 90;
-      const c = canvas.getContext("2d")!;
-      c.fillStyle = "#2b241c";
-      c.fillRect(0, 0, 512, 90);
-      c.fillStyle = "#c97a3d";
-      c.fillRect(7, 6, 14, 78);
-      c.fillStyle = "#ffedcd";
-      c.font = "bold 40px Arial";
-      c.textAlign = "center";
-      c.fillText(title, 264, 60);
-      const map = new T.CanvasTexture(canvas);
-      map.colorSpace = T.SRGBColorSpace;
-      material = new T.MeshStandardMaterial({ map });
-      labelsCache.set(title, material);
+    // Mud Annex signs connecting east of Test Yard (x=326..370)
+    for (const [lx, lz, title] of [
+      [326, 296, "MUD ANNEX  →"],
+      [340, 305, "DEEP MUD TRENCH"],
+      [358, 305, "MUDDY CLIMB"],
+    ] as const) {
+      const sy = ground(lx, lz);
+      plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
+      let material = labelsCache.get(title);
+      if (!material) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 90;
+        const c = canvas.getContext("2d")!;
+        c.fillStyle = "#2b241c";
+        c.fillRect(0, 0, 512, 90);
+        c.fillStyle = "#c97a3d";
+        c.fillRect(7, 6, 14, 78);
+        c.fillStyle = "#ffedcd";
+        c.font = "bold 40px Arial";
+        c.textAlign = "center";
+        c.fillText(title, 264, 60);
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        material = new T.MeshStandardMaterial({ map });
+        labelsCache.set(title, material);
+      }
+      const sign = new T.Mesh(board, material);
+      sign.position.set(lx, sy + 2.16, lz + 0.11);
+      props.add(sign);
     }
-    const sign = new T.Mesh(board, material);
-    sign.position.set(lx, sy + 2.16, lz + 0.11);
-    props.add(sign);
-  }
-  // Rock Crawling Annex signs west of Test Yard (x=178..232, z=206..296)
-  for (const [lx, lz, title] of [
-    [241, 256, "←  ROCK ANNEX"],
-    [190, 293, "EASY: STONE GARDEN"],
-    [205, 293, "MED: ARTICULATION"],
-    [220, 293, "HARD: ROCK CLIMB"],
-  ] as const) {
-    const sy = ground(lx, lz);
-    plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
-    let material = labelsCache.get(title);
-    if (!material) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 90;
-      const c = canvas.getContext("2d")!;
-      c.fillStyle = "#26282a";
-      c.fillRect(0, 0, 512, 90);
-      c.fillStyle = "#d9c29c";
-      c.fillRect(7, 6, 14, 78);
-      c.fillStyle = "#ffedcd";
-      c.font = "bold 36px Arial";
-      c.textAlign = "center";
-      c.fillText(title, 264, 58);
-      const map = new T.CanvasTexture(canvas);
-      map.colorSpace = T.SRGBColorSpace;
-      material = new T.MeshStandardMaterial({ map });
-      labelsCache.set(title, material);
+    // Rock Crawling Annex signs west of Test Yard (x=156..236, z=204..298)
+    for (const [lx, lz, title] of [
+      [241, 256, "←  ROCK ANNEX"],
+      [224, 293, "A: EASY ROCKS"],
+      [209, 293, "B: DENSE ROUGH TRAIL"],
+      [193, 293, "C: BOULDER CLIMB"],
+      [176, 293, "D: ARTICULATION BUMPS"],
+    ] as const) {
+      const sy = ground(lx, lz);
+      plank(lx, sy + 0.98, lz, 0.132, 2.5, 0.132, posts);
+      let material = labelsCache.get(title);
+      if (!material) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 90;
+        const c = canvas.getContext("2d")!;
+        c.fillStyle = "#26282a";
+        c.fillRect(0, 0, 512, 90);
+        c.fillStyle = "#d9c29c";
+        c.fillRect(7, 6, 14, 78);
+        c.fillStyle = "#ffedcd";
+        c.font = "bold 36px Arial";
+        c.textAlign = "center";
+        c.fillText(title, 264, 58);
+        const map = new T.CanvasTexture(canvas);
+        map.colorSpace = T.SRGBColorSpace;
+        material = new T.MeshStandardMaterial({ map });
+        labelsCache.set(title, material);
+      }
+      const sign = new T.Mesh(board, material);
+      sign.position.set(lx, sy + 2.16, lz + 0.11);
+      props.add(sign);
     }
-    const sign = new T.Mesh(board, material);
-    sign.position.set(lx, sy + 2.16, lz + 0.11);
-    props.add(sign);
-  }
   }
   batch(props);
   scene.add(props);
@@ -481,7 +584,7 @@ export function landscape(
     logs.setMatrixAt(i, log.matrix);
   });
   scene.add(logs);
-  const waterFinish = waterSurface();
+  const waterFinish = waterSurface(earth);
   const waterMat = waterFinish.material;
   const water = new T.Mesh(new T.PlaneGeometry(890, 27, 128, 12), waterMat);
   water.rotation.x = -Math.PI / 2;
@@ -489,11 +592,11 @@ export function landscape(
   waterFinish.depth(water);
   scene.add(water);
   for (const [x, z, h] of pools) {
-    const pool = new T.Mesh(new T.CircleGeometry(1, 32), waterMat);
+    const pool = new T.Mesh(new T.RingGeometry(0, 1, 32, 8), waterMat);
     pool.rotation.x = -Math.PI / 2;
     pool.scale.set(1.99, 2.92, 1);
     pool.position.set(x, h, z);
-    waterFinish.depth(pool);
+    waterFinish.depth(pool, 0.75);
     scene.add(pool);
   }
   // distant ridgelines
@@ -539,6 +642,39 @@ export function landscape(
       );
   };
   scene.add(peaks);
+  // Fixed world-space mountain ranges: low-poly geometry, lit by the live sky and sun.
+  const distant = new T.Group();
+  for (let ring = 0; ring < 3; ring++) {
+    const geo = new T.PlaneGeometry(2200, 2200, 32, 32);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i),
+        z = pos.getZ(i);
+      pos.setY(
+        i,
+        70 +
+          210 *
+            Math.pow(
+              Math.abs(Math.sin(x / 211 + ring) * Math.cos(z / 273)),
+              1.5,
+            ) +
+          45 * Math.sin(x / 89 + z / 113),
+      );
+    }
+    geo.computeVertexNormals();
+    const mesh = new T.Mesh(
+      geo,
+      new T.MeshStandardMaterial({
+        color: [0x425b46, 0x52675c, 0x627a76][ring],
+        roughness: 1,
+      }),
+    );
+    mesh.position.set((ring - 1) * 1450, 0, highlandSummit.z - 1450);
+    mesh.receiveShadow = true;
+    distant.add(mesh);
+  }
+  scene.add(distant);
   const valley = () => {};
   const last = new V();
   let lastQ = -1,
@@ -546,19 +682,12 @@ export function landscape(
   return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
     valley();
     peaks.material.color.setScalar(1 - night * 0.986);
-    waterFinish.update(
-      t,
-      wet,
-      q,
-      p.x,
-      p.z,
-      d.wheels.some((w) => w.kind === "water" && w.contact) ? d.speed : 0,
-    );
+    waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining);
     peaks.position.set(p.x, p.y, p.z);
     peaks.visible = (scene.fog as T.FogExp2).density < 0.012;
     time.value = t;
-    terrain.roughness = 0.94 - wet * 0.38;
-    terrain.color.setScalar(1 - wet * 0.4);
+    terrain.roughness = 0.94 - wet * 0.27;
+    terrain.color.setScalar(1 - wet * 0.27);
     if (
       q === lastQ &&
       last.distanceToSquared(p) < 4 &&
@@ -581,6 +710,8 @@ export function landscape(
         ids[dist < [55, 105, 135][q] ? 0 : dist < [110, 195, 240][q] ? 1 : 2],
       );
     }
+    for (const tile of overview)
+      farTerrain.setVisibleAt(tile.id, !tile.detail?.visible);
     for (const g of groups) {
       const dist = Math.hypot(g.x - p.x, g.z - p.z);
       g.batches.forEach((o, i) => {
