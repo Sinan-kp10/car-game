@@ -277,29 +277,41 @@
 
 #hud .instruments {
   position: relative;
-  width: clamp(310px, 26vw, 430px);
-  padding: 12px 15px 10px;
-  font-size: 14px;
+  width: clamp(264px, 21vw, 320px);
+  padding: 10px 12px 9px;
+  font-size: 13px;
 }
 #hud .readings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 45%;
+  grid-template-columns: minmax(0, 1fr) 122px;
   align-items: center;
-  gap: 12px;
-  margin: 8px 0 4px;
+  gap: 10px;
+  margin: 6px 0 6px;
 }
 #hud .velocity {
-  gap: 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 #hud #speed {
-  font-size: 60px;
+  font-size: clamp(46px, 3.6vw, 56px);
+  line-height: 0.92;
+  min-width: 2.2ch;
+  font-variant-numeric: tabular-nums;
+}
+#hud #rpm {
+  display: inline-block;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
 }
 .shift {
   display: block;
-  min-width: 0;
-  border-left: 1px solid #ffffff25;
+  width: 122px;
+  min-width: 122px;
+  border-left: 1px solid #ffffff22;
   padding-left: 10px;
 }
 .transmission-status {
@@ -308,22 +320,25 @@
   justify-content: space-between;
   gap: 4px;
   font-size: 10px;
+  white-space: nowrap;
 }
 #mode {
   font-size: 10px;
+  min-width: 6.2ch;
 }
 #gear {
   color: var(--accent);
   font:
-    700 12px/1 Inter,
+    700 13px/1 Inter,
     sans-serif;
-  min-width: 1em;
-  text-align: center;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.6ch;
+  text-align: right;
 }
 .instrument-actions {
   display: flex;
   justify-content: flex-end;
-  margin: 0 0 7px;
+  margin: 0 0 5px;
 }
 #hud .signals {
   display: flex;
@@ -338,43 +353,47 @@
 }
 .h-shifter {
   width: 100%;
-  margin-top: 3px;
+  aspect-ratio: 180 / 120;
+  margin-top: 4px;
 }
 .h-shifter svg {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   overflow: visible;
 }
 .h-shifter .gate-shadow {
   stroke: #030608;
-  stroke-width: 10px;
+  stroke-width: 9px;
   fill: none;
   stroke-linecap: round;
 }
 .h-shifter .gate-track {
-  stroke: #778389;
-  stroke-width: 3px;
+  stroke: #6f7c82;
+  stroke-width: 2.8px;
   fill: none;
+  transition: stroke 0.14s ease;
 }
 .h-shifter g circle {
   fill: #10191d;
-  stroke: #7d898e;
+  stroke: #758288;
+  stroke-width: 2px;
+  transition:
+    fill 0.12s ease,
+    stroke 0.12s ease;
 }
 .h-shifter text {
   fill: #dbe2e5;
   font:
-    700 14px Inter,
+    700 13.5px Inter,
     sans-serif;
 }
 .h-shifter .engaged circle {
   fill: #704914;
   stroke: var(--accent);
-  stroke-width: 2px;
 }
 .h-shifter .candidate circle {
   stroke: #77edab;
-  stroke-width: 3px;
 }
 .h-shifter .gear-knob {
   fill: #ced6da;

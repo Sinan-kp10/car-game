@@ -652,9 +652,7 @@ function loop(now: number) {
           game.visible() +
           " visible roots · " +
           d.world.colliders.len() +
-          " colliders · " +
-          (d.traffic?.active.length ?? 0) +
-          " nearby vehicles"
+          " colliders"
         : "");
     frames = elapsed = 0;
   }

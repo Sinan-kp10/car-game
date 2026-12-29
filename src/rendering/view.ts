@@ -1,8 +1,5 @@
 import { puddleAt, surfaceMaps } from "./surfaces";
 import { WorldStream } from "./streaming";
-import { Traffic } from "../traffic/traffic";
-import { fleet } from "../traffic/fleet";
-import { people } from "../traffic/people";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -45,9 +42,6 @@ export function view(
   let lastSpeed = 0;
   let lastMode = -1;
 
-  const traffic = (d.traffic = new Traffic()),
-    vehicles = fleet(scene),
-    walkers = people(scene);
   const stream = new WorldStream();
   const atlas = relief(d.heights);
   const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
@@ -229,7 +223,6 @@ export function view(
     state.quality = q;
     resolution = 1;
     budgetTime = budgetFrames = 0;
-    d.trafficQuality = q;
     finish(q);
     for (const { texture, image } of surfaceSources) {
       texture.dispose();
@@ -476,10 +469,9 @@ export function view(
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
-    stream.step(p, [500, 720, 1100][q]);
+    const lv = d.body.linvel();
+    stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
     land(p, q, d.wet, time, night);
-    vehicles(d, traffic, q, night);
-    walkers(d, traffic, q);
     const rear = new V(0, 0, 1).applyQuaternion(car.quaternion),
       yaw = Math.atan2(rear.x, rear.z);
     heading +=
@@ -581,7 +573,6 @@ export function view(
   return {
     render,
     async prepare(progress: (done: number, total: number) => void) {
-      await vehicles.prepare(progress);
       await stream.warm(d.position, [500, 720, 1100][state.quality], progress);
       render(0, 1);
       await renderer.compileAsync(scene, camera);

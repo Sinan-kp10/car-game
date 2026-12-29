@@ -1,6 +1,4 @@
 import { HPattern } from "../input/h-pattern.ts";
-import type { Traffic } from "../traffic/traffic.ts";
-import { valleyGrid, nx, nz, startTown, south } from "../world/valley.ts";
 import { Recovery } from "./recovery.ts";
 import { controls } from "../input/bindings.ts";
 import R from "@dimforge/rapier3d-compat";
@@ -12,19 +10,20 @@ import {
   bridge,
   n,
   size,
+  start,
   elevations,
 } from "../world/map.ts";
 export const dt = 1 / 120,
   radius = 0.483,
-  ratios = [-3.54, 0, 3.8, 2.25, 1.57, 1.13, 0.86, 0.69];
+  ratios = [-5.1, 0, 5.4, 3.25, 2.15, 1.55, 1.15, 0.88];
 export const manualGears = 5;
 export const forwardGears = ratios.length - 2;
 export const maxRpm = 6200,
   torqueCutoff = 6050;
 export const powered = (z: number, four: boolean) => z > 0 || four;
 const mass = 2080,
-  spring = 34000,
-  damping = 3300;
+  spring = 31000,
+  damping = 3700;
 const grip = {
   asphalt: 0.92,
   deep: 0.46,
@@ -53,7 +52,7 @@ const drag = {
   rock: 0.04,
   wood: 0.02,
 };
-export const spawn = startTown;
+export const spawn = { x: 0, z: start, yaw: 0 };
 export class Drive {
   world = new R.World(new V(0, -9.81, 0));
   body: R.RigidBody;
@@ -76,8 +75,6 @@ export class Drive {
     normal: new V(0, 1, 0),
   }));
   justReset = true;
-  traffic?: Traffic;
-  trafficQuality = 1;
   gear = 1;
   manual = false;
   selecting = false;
@@ -130,14 +127,6 @@ export class Drive {
     w.createCollider(
       R.ColliderDesc.cuboid(2.65, 0.14, 9).setTranslation(0, 1.53, 0),
     );
-    w.createCollider(
-      R.ColliderDesc.heightfield(
-        nz,
-        nx,
-        valleyGrid(),
-        new V(nx * 2, 1, nz * 2),
-      ).setTranslation(0, 0, 448 + nz),
-    );
     this.body = w.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setCcdEnabled(true)
@@ -165,7 +154,6 @@ export class Drive {
   }
   reset(full = false) {
     if (full) {
-      this.traffic?.reset(this);
       this.safe = spawn;
       this.recovery.clear(spawn);
       this.distance = this.duration = 0;
@@ -247,7 +235,7 @@ export class Drive {
     if (
       this.manual &&
       next !== 0 &&
-      (Math.abs(this.speed * ratios[next + 1] * 4.1 * (this.low ? 2.42 : 1)) *
+      (Math.abs(this.speed * ratios[next + 1] * 5.9 * (this.low ? 2.72 : 1)) *
         9.55) /
         radius >
         torqueCutoff
@@ -261,7 +249,6 @@ export class Drive {
     if (!this.selecting)
       this.selector.setGear(this.gear > manualGears ? 0 : this.gear);
     this.selector.tick(dt);
-    this.traffic?.tick(this, dt, this.trafficQuality);
     this.syncObstacles();
     const b = this.body,
       w = this.world,
@@ -303,7 +290,7 @@ export class Drive {
     );
     const ratio = this.selecting
       ? 0
-      : ratios[this.gear + 1] * 4.1 * (this.low ? 2.42 : 1);
+      : ratios[this.gear + 1] * 5.9 * (this.low ? 2.72 : 1);
     this.clutch = this.selecting ? 0 : Math.min(1, this.clutch + dt / 0.18);
     let slip = 0;
     for (const wheel of this.wheels) slip = Math.max(slip, wheel.slip);
@@ -374,7 +361,7 @@ export class Drive {
         (0.55 - length) * spring +
           // Progressive bump stop; digressive compression prevents sharp impacts
           // from producing a single excessive impulse. Rebound controls oscillation.
-          Math.max(0, 0.25 - length) ** 2 * 240000 -
+          Math.max(0, 0.25 - length) ** 2 * 260000 -
           (vertical < 0
             ? damping / (1 + Math.abs(vertical) * 0.16)
             : damping * 1.42) *
@@ -395,7 +382,7 @@ export class Drive {
       const drive = powered(t.z, this.four) ? power : 0;
       const resistance =
         load * drag[type] +
-        (ratio ? Math.abs(ratio) * 22 * (1 - this.throttle) : 0);
+        (ratio ? Math.abs(ratio) * 28 * (1 - this.throttle) : 0);
       let fx = drive - clamp(longitudinal * 8500, -resistance, resistance);
       if (this.braking || locked) fx = -longitudinal * 14500;
       let fy = -lateral * (locked ? 1800 : 12500);
@@ -453,7 +440,7 @@ export class Drive {
       p.y < (p.z > 448 ? -340 : -10) ||
       Math.abs(p.x) > 422 ||
       p.z < -422 ||
-      p.z > south - 24
+      p.z > 422
     )
       this.recover();
   }

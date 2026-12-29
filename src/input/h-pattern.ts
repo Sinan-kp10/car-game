@@ -8,7 +8,7 @@ export const gearPosition = (gear: number): [number, number] =>
 const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, v));
 
-const COL_PX = 72;
+const COL_PX = 96;
 const THROW_PX = 95;
 const NEUTRAL_Y = 0.3;
 const ENGAGE_Y = 0.6;
@@ -64,7 +64,12 @@ export class HPattern {
       this.released = true;
     }
     if (inNeutral) {
-      this.targetX = clamp(this.targetX + cdx / COL_PX, -1, 1);
+      const prevX = this.targetX;
+      let nextX = clamp(prevX + cdx / COL_PX, -1, 1);
+      // Pause briefly at the middle column center when crossing from an outer column
+      // so 1->3 shifts do not accidentally overshoot into 5.
+      if (prevX !== 0 && prevX * nextX < 0) nextX = 0;
+      this.targetX = nextX;
       const lane = Math.round(this.targetX);
       const nearLane = Math.abs(this.targetX - lane) <= 0.25;
       if (

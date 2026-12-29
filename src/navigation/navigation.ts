@@ -1,4 +1,4 @@
-import { south, bends, sites, pass, region } from "../world/valley.ts";
+import { bends, sites, pass, region } from "../world/valley.ts";
 import { trials } from "../world/trials";
 import { Guide, distanceXZ, junctions } from "./gps.ts";
 import { trails, bridges } from "../world/network.ts";
@@ -78,13 +78,13 @@ export function navigation(
   const full = panel.querySelector("canvas")!,
     small = mini.querySelector("canvas")!;
   let waypoint: Point | undefined,
-    center = { x: 0, z: (south - half) / 2 },
+    center = { x: 0, z: 0 },
     zoom = 1,
     drag:
       | { id: number; x: number; y: number; origin: Point; moved: boolean }
       | undefined;
   const reset = () => {
-    center = { x: 0, z: (south - half) / 2 };
+    center = { x: 0, z: 0 };
     zoom = 1;
     draw(true);
   };
@@ -103,7 +103,7 @@ export function navigation(
   function dimensions() {
     const width = full.clientWidth,
       height = full.clientHeight,
-      scale = Math.min(width / size, height / (south + half)) * zoom * 0.94;
+      scale = Math.min(width / size, height / size) * zoom * 0.94;
     return {
       ...projection(center, width, height, scale),
       scale,
@@ -131,7 +131,7 @@ export function navigation(
     c.clearRect(0, 0, w, h);
     const { screen } = projection(big ? center : d.position, w, h, scale);
     const [x, y] = screen({ x: -half, z: -half });
-    c.drawImage(base, x, y, scale * size, scale * (south + half));
+    c.drawImage(base, x, y, scale * size, scale * size);
     const unit = clamp(innerHeight / 900, 0.85, 2.2);
     const [px, py] = screen(d.position);
     function text(t: string, p: Point, color = "#fff2d3", off = 0) {
@@ -346,7 +346,7 @@ export function navigation(
     c.restore();
   }
   function move(p: Point) {
-    center = { x: clamp(p.x, -half, half), z: clamp(p.z, -half, south) };
+    center = { x: clamp(p.x, -half, half), z: clamp(p.z, -half, half) };
     draw(true);
   }
   full.addEventListener(
@@ -386,7 +386,7 @@ export function navigation(
     if (!drag || drag.id !== e.pointerId) return;
     if (!drag.moved) {
       const p = dimensions().point(e.offsetX, e.offsetY);
-      if (Math.abs(p.x) <= 422 && p.z >= -422 && p.z <= south - 24) {
+      if (Math.abs(p.x) <= 422 && p.z >= -422 && p.z <= 422) {
         waypoint = p;
         guide.set(d.position, p);
         draw(true);

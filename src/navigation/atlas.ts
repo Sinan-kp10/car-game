@@ -2,10 +2,6 @@ import {
   valleyGrid,
   nx,
   nz,
-  streets,
-  south,
-  streamLine,
-  concreteBend,
 } from "../world/valley.ts";
 import { pieces } from "../world/infrastructure.ts";
 import { trails, bridges } from "../world/network.ts";
@@ -140,7 +136,7 @@ export function relief(heights: Float32Array) {
     c.strokeStyle = "#e2d7b889";
     const chart = document.createElement("canvas");
     chart.width = res;
-    chart.height = (south + half) * 2;
+    chart.height = half * 2;
     const m = chart.getContext("2d")!;
     m.drawImage(base, 0, 0);
     const land = document.createElement("canvas");
@@ -191,7 +187,6 @@ export function relief(heights: Float32Array) {
       return Math.sin(i * 0.17) * Math.cos(j * 0.13) * 2;
     }
     g.putImageData(image, 0, 0);
-    m.drawImage(land, 0, res, res, nz * 4);
     m.setTransform(2, 0, 0, 2, size, size);
     m.fillStyle = "#ada58f";
     for (const a of pieces)
@@ -203,32 +198,15 @@ export function relief(heights: Float32Array) {
         m.restore();
       }
     m.beginPath();
-    for (let x = -440; x < 440; x += 2) m.lineTo(x, streamLine(x));
+    for (let x = -440; x < 440; x += 2) m.lineTo(x, stream(x));
     m.lineWidth = 6;
     m.strokeStyle = "#64abc3";
     m.stroke();
     m.lineCap = m.lineJoin = "round";
-    for (const r of streets) {
-      m.beginPath();
-      for (const p of r.points) m.lineTo(p.x, p.z);
-      m.strokeStyle = "#162229";
-      m.lineWidth = r.width * 2 + 3;
-      m.stroke();
-      m.strokeStyle = r.id === 21 ? "#fff1ba" : "#c9d6d5";
-      m.lineWidth = r.width * 2;
-      m.stroke();
-      if (r.id === 21) {
-        m.beginPath();
-        for (const [i, p] of r.points.entries())
-          if (concreteBend(i)) m.lineTo(p.x, p.z);
-        m.strokeStyle = "#e3dfd2";
-        m.stroke();
-      }
-    }
     m.setLineDash([6, 6]);
     m.strokeStyle = "#ece9cc";
     m.lineWidth = 1.9;
-    m.strokeRect(-422, -422, 844, south + 398);
+    m.strokeRect(-422, -422, 844, 844);
     m.setTransform(1, 0, 0, 1, 0, 0);
     m.globalCompositeOperation = "destination-in";
     const fade = m.createLinearGradient(0, 0, chart.width, 0);

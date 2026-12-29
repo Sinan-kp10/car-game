@@ -1,7 +1,6 @@
 import { texturedDetail } from "../rendering/surfaces";
 import { waterSurface } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
-import { district } from "./district.ts";
 import { structures } from "./structures.ts";
 
 import { populate } from "./obstacles.ts";
@@ -465,12 +464,12 @@ export function landscape(
       );
   };
   scene.add(peaks);
-  const valley = district(scene, terrain, foliage, sprites, earth, stream);
+  const valley = () => {};
   const last = new V();
   let lastQ = -1,
     revision = -1;
   return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
-    valley(p, q, t, wet, night);
+    valley();
     peaks.material.color.setScalar(1 - night * 0.986);
     waterFinish.update(
       t,

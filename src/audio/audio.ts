@@ -39,8 +39,6 @@ export class AudioBus {
   road = this.channel(800);
   wind = this.channel(390);
   rain = this.channel(3200);
-  vehicles = this.channel(180, "triangle");
-  trafficBed = this.channel(520);
   // Persistent dual-diaphragm horn voices: no restart or allocation on repeats.
   hornLow = this.channel(1900, "sawtooth");
   hornHigh = this.channel(2300, "sawtooth");
@@ -61,7 +59,6 @@ export class AudioBus {
       );
     }
   }
-  horn = 0;
   bird = 0;
   gear = 1;
   knock = 0;
@@ -96,8 +93,6 @@ export class AudioBus {
       this.road,
       this.wind,
       this.rain,
-      this.vehicles,
-      this.trafficBed,
     ])
       a.g.setTargetAtTime(0, this.ctx.currentTime, 0.03);
   }
@@ -109,57 +104,6 @@ export class AudioBus {
     const t = this.ctx.currentTime,
       v = Math.min(1, Math.abs(d.speed) / 18);
     const set = (p: AudioParam, x: number) => p.setTargetAtTime(x, t, 0.048);
-    let loud = 0,
-      hz = 100;
-    for (const c of d.traffic?.active ?? []) {
-      const level =
-        (0.15 + c.speed * 0.072) /
-        (1 + c.p.distanceToSquared(d.position) / 120);
-      if (level > loud) {
-        loud = level;
-        hz =
-          (c.kind === 2 ? 152 : c.kind === 1 || c.kind === 3 ? 46 : 83) +
-          c.speed * 5;
-      }
-      if (c.braking && level > 0.16 && c.speed > 2 && t > this.horn) {
-        this.horn = t + 17;
-        const q = d.rotation,
-          dx = c.p.x - d.position.x,
-          dz = c.p.z - d.position.z;
-        const pan = Math.max(
-          -1,
-          Math.min(
-            1,
-            (dx * (1 - 2 * (q.y * q.y + q.z * q.z)) +
-              dz * 2 * (q.x * q.z - q.w * q.y)) /
-              Math.max(1, Math.hypot(dx, dz)),
-          ),
-        );
-        const pitch = c.kind === 1 || c.kind === 3 ? 0.77 : 1;
-        this.tone(
-          402 * pitch,
-          0.036 * a * Math.min(1, level),
-          0.19,
-          396 * pitch,
-          pan,
-        );
-        this.tone(
-          332 * pitch,
-          0.026 * a * Math.min(1, level),
-          0.18,
-          330 * pitch,
-          pan,
-        );
-      }
-    }
-    set(this.vehicles.f, hz);
-    set(this.vehicles.g, loud * 0.23 * a);
-    set(
-      this.trafficBed.g,
-      a *
-        (Math.min(1, Math.max(0, (d.position.z - 1600) / 240)) * 0.097 +
-          loud * 0.12),
-    );
     set(this.motor.f, d.rpm / 15);
     set(this.bass.f, d.rpm / 30);
     set(this.motor.g, (0.052 + 0.122 * d.throttle) * e);
