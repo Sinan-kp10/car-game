@@ -60,26 +60,29 @@ export function suv(model?: T.Object3D) {
       if (material.name.startsWith("bodypaint")) {
         const paint = new T.MeshPhysicalMaterial();
         T.MeshStandardMaterial.prototype.copy.call(paint, material);
-        paint.clearcoat = 0.8;
-        paint.clearcoatRoughness = 0.22;
+        paint.clearcoat = 0.96;
+        paint.clearcoatRoughness = 0.09;
+        paint.envMapIntensity = 1.15;
         material = paint;
       }
       if (material.name === "interior_part") {
         material = material.clone();
         // The supplied albedo was multiplied by a near-black baseColor factor.
-        material.color.setScalar(0.32);
-        material.roughness = 0.82;
-        material.envMapIntensity = 1.15;
+        material.color.setScalar(0.35);
+        material.roughness = 0.78;
+        material.envMapIntensity = 1.25;
       }
       if (material.name === "light_glass") {
         material = material.clone();
         material.opacity = 0.16;
-        material.roughness = 0.08;
+        material.roughness = 0.06;
+        material.envMapIntensity = 1.2;
       }
       if (material.name.startsWith("tyre")) {
         material = material.clone();
-        material.metalness = 0;
-        material.roughness = 0.93;
+        material.metalness = 0.03;
+        material.roughness = 0.78;
+        material.envMapIntensity = 0.65;
         tyreMats.push({ mat: material, base: material.color.clone() });
       }
       if (material.name === "shadow") continue;
@@ -250,8 +253,11 @@ export function suv(model?: T.Object3D) {
         );
       });
       steering.quaternion.setFromAxisAngle(steeringAxis, d.steer * 5);
-      for (const { mat, base } of tyreMats)
+      for (const { mat, base } of tyreMats) {
         mat.color.copy(base).lerp(mudColor, d.mudCoat * 0.65);
+        mat.roughness = 0.78 - d.wet * 0.28 + d.mudCoat * 0.12;
+        mat.envMapIntensity = 0.65 + d.wet * 0.28;
+      }
       for (const beam of beams) beam.intensity = d.lights ? 150 : 0;
       reverse.intensity = d.gear < 0 ? 25 : 0;
       for (const lamp of lamps) {

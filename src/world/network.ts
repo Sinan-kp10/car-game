@@ -19,8 +19,6 @@ export type Ground =
   | "asphalt"
   | "dirt"
   | "grass"
-  | "deep"
-  | "clay"
   | "rock"
   | "sand"
   | "gravel"
@@ -40,6 +38,8 @@ export const park = (x: number, z: number, extra: number) =>
   Math.abs(x - 278) <= 35 + extra && Math.abs(z - 256) <= 55 + extra;
 export const mudAnnex = (x: number, z: number, extra: number) =>
   Math.abs(x - 349) <= 22 + extra && Math.abs(z - 256) <= 50 + extra;
+export const rockAnnex = (x: number, z: number, extra: number) =>
+  Math.abs(x - 205) <= 27 + extra && Math.abs(z - 251) <= 45 + extra;
 export const bridges = [
   { x: 0, width: 2.65 },
   { x: -318, width: 1.93 },
@@ -96,10 +96,10 @@ trail(
   mill,
 );
 trail(
-  "Deep Mud",
-  "deep",
+  "Mill Track",
+  "dirt",
   3.25,
-  3,
+  2,
   mill,
   [-244, 176, 21],
   [-190, 213, 15],
@@ -150,8 +150,8 @@ trail(
   [0, -320, 40],
 );
 trail(
-  "Clay Traverse",
-  "clay",
+  "West Traverse",
+  "dirt",
   3.3,
   2,
   joint(1, 90, 36),
@@ -161,7 +161,7 @@ trail(
 );
 trail(
   "Swamp Crossing",
-  "deep",
+  "dirt",
   3.6,
   2,
   westFord,

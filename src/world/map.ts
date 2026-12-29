@@ -1,5 +1,5 @@
 import { valleyHeight, paved, concreteBend } from "./valley.ts";
-import { roads, nearest, park, mudAnnex, bridges } from "./network.ts";
+import { roads, nearest, park, mudAnnex, rockAnnex, bridges } from "./network.ts";
 export { roads };
 import { MathUtils } from "three";
 export const { clamp, smoothstep: smooth } = MathUtils;
@@ -58,7 +58,7 @@ export const mudBeds: MudBedDef[] = [
   },
   { name: "Deep Mud Trail", x: -155, z: 196, w: 14, l: 50, depth: 0.68 },
   { name: "Waterlogged Lowland", x: -96, z: 28, w: 20, l: 30, depth: 0.66 },
-  { name: "Riverbank Mud Run", x: -12, z: 15, w: 50, l: 14, depth: 0.62 },
+  { name: "Riverbank Mud Run", x: -34, z: 15, w: 38, l: 14, depth: 0.62 },
 ];
 export function mudMaskAt(x: number, z: number, b: MudBedDef) {
   const noise =
@@ -90,6 +90,14 @@ export const mudZones = mudBeds.map((b) => ({
   rz: b.l * 0.5,
   depth: b.depth,
 }));
+export const rockZones = [
+  { name: "Rock Annex", x: 205, z: 251, rx: 27, rz: 45 },
+  { name: "Ridge Rocks", x: 222, z: 128, rx: 14, rz: 28 },
+  { name: "Quarry Ledges", x: -254, z: -128, rx: 16, rz: 16 },
+  { name: "Boulder Pass", x: 52, z: -84, rx: 22, rz: 16 },
+  { name: "Rocky Ford", x: 110, z: 0, rx: 12, rz: 16 },
+  { name: "Crown Steps", x: -322, z: -206, rx: 16, rz: 22 },
+];
 // Level foundations also reserve space in the vegetation pass.
 export const pads = [
   [-314, 200, 26.8, 5, 5],
@@ -145,9 +153,6 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
     if (road.type === "rock")
       relief =
         0.14 * noise + 0.105 * sin(along * 1.25) + 0.065 * cos(x * 2 - z);
-    if (road.type === "deep" || road.type === "clay")
-      relief -=
-        0.13 * (1 - smooth(abs(dist - 1), 0, 0.95)) + 0.09 * sin(along * 0.65);
     if (road.type === "grass") relief += 0.085 * sin(along);
     const graded = y + relief;
     level += (graded - level) * fade;
@@ -177,6 +182,24 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
       climb = 3.1 * f * smooth(z, 214, 250) * (1 - smooth(z, 250, 294));
     }
     level += (23 + climb - level) * (1 - smooth(a, 0, 14));
+  }
+  if (rockAnnex(x, z, 16)) {
+    const a = max(abs(x - 205) - 27, abs(z - 251) - 45);
+    let climb = 0;
+    if (abs(x - 220) < 5.5 && z >= 216 && z <= 272) {
+      const f = 1 - smooth(abs(x - 220), 3.1, 5.5);
+      climb = 3.2 * f * smooth(z, 216, 240) * (1 - smooth(z, 248, 272));
+    }
+    level += (23 + climb - level) * (1 - smooth(a, 0, 16));
+  }
+  // Flat entry aprons linking Rock Annex directly to Test Yard and Depot Road
+  if (x >= 224 && x <= 250 && z >= 240 && z <= 272) {
+    const a = max(abs(x - 237) - 9, abs(z - 256) - 10);
+    if (a < 8) level += (23 - level) * (1 - smooth(a, 0, 8));
+  }
+  if (x >= 188 && x <= 244 && z >= 290 && z <= 314) {
+    const a = max(abs(x - 216) - 20, abs(z - 302) - 6);
+    if (a < 8) level += (23 - level) * (1 - smooth(a, 0, 8));
   }
   for (const [cx, cz, y, w, l] of pads) {
     const d = max(abs(x - cx) - w, abs(z - cz) - l);
@@ -211,28 +234,25 @@ export function materials(x: number, z: number) {
     w + 1,
   );
   const bed = mudBedAt(x, z);
-  const mud = max(
-    bed ? bed.weight : 0,
-    1 - smooth(abs(z - stream(x)), 3, 12),
-    smooth(sin(z * 0.106 + x * 0.024) + 0.24 * cos(x * 1.5), 0.68, 1.18) *
-      smooth(310 - z, 0, 45),
-  );
+  const inRockAnnex = rockAnnex(x, z, 2);
   const stone = r === 2 ? smooth(cos(z * 0.14), 0.1, 0.92) : 0;
   const kind = r >= 3 ? nearest(x, z)?.road.type : undefined;
   const mask = 1 - grass;
   return {
-    grass: bed ? 0 : kind === "grass" ? 0.62 + 0.38 * grass : grass,
-    mud: bed ? 1 : kind === "deep" ? 1 : kind === "clay" ? 0.74 : kind ? 0 : mud,
+    grass: bed ? 0 : inRockAnnex ? 0.12 : kind === "grass" ? 0.62 + 0.38 * grass : grass,
+    mud: bed ? bed.weight : 0,
     stone:
       bed
         ? 0
-        : kind === "rock"
-          ? mask
-          : kind === "gravel"
-            ? 0.55 * mask
-            : kind === "concrete"
-              ? 0.85 * mask
-              : stone,
+        : inRockAnnex
+          ? 0.62
+          : kind === "rock"
+            ? mask
+            : kind === "gravel"
+              ? 0.55 * mask
+              : kind === "concrete"
+                ? 0.85 * mask
+                : stone,
     d,
     sand: kind === "sand" ? mask : 0,
   };
@@ -258,15 +278,9 @@ export function surface(x: number, z: number, y: number) {
   const near = nearest(x, z);
   if (near && near.dist < near.road.width && legacy(x, z).dist > 3.8)
     return near.road.type;
-  if (y > ground(x, z) + 0.32) return "rock";
-  const { grass, mud, stone } = materials(x, z);
-  return grass > 0.5
-    ? "grass"
-    : stone > 0.5
-      ? "rock"
-      : mud > (y < 2.2 ? 0.25 : 0.36)
-        ? "mud"
-        : "dirt";
+  if (y > ground(x, z) + 0.08) return "rock";
+  const { grass, stone } = materials(x, z);
+  return grass > 0.5 ? "grass" : stone > 0.5 ? "rock" : "dirt";
 }
 export function random(seed = 3245) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;

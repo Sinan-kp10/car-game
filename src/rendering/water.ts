@@ -38,22 +38,24 @@ export function waterSurface() {
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-        float absorption=1.-exp(-max(depth,0.)*1.5);
-        float foam=smoothstep(.09,.0,depth)*(.08+.06*sin(waterPoint.x*3.+waterTime*2.2));
-        diffuseColor.rgb=mix(vec3(.17,.27,.22),vec3(.018,.085,.10),absorption)+vec3(foam);
-        float fresnel=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),5.);
-        diffuseColor.a=(mix(.035,.91,absorption)+fresnel*.12+foam*.5)*smoothstep(0.,.12,depth);`,
+        float absorption=1.-exp(-max(depth,0.)*1.45);
+        float foam=smoothstep(.11,.0,depth)*(.10+.06*sin(waterPoint.x*2.7+waterPoint.z*1.3+waterTime*2.1));
+        diffuseColor.rgb=mix(vec3(.16,.28,.23),vec3(.016,.072,.092),absorption)+vec3(foam*.88);
+        vec3 N=normalize(vNormal), V=normalize(vViewPosition);
+        float fresnel=0.025+0.975*pow(1.-clamp(abs(dot(N,V)),0.,1.),5.);
+        diffuseColor.a=(mix(.06,.92,absorption)+fresnel*.18+foam*.5)*smoothstep(0.,.14,depth);`,
         )
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
         vec2 p=waterPoint.xz;
-        vec2 wave=vec2(sin(p.x*2.1+p.y*.8+waterTime*1.3),cos(p.y*2.7-p.x*.4+waterTime*1.1))*.038;
-        wave+=vec2(sin(p.x*8.+waterTime*2.),cos(p.y*9.-waterTime*1.8))*.012*waterDetail;
-        float ripple=sin(length(fract(p*1.8)-.5)*45.-waterTime*12.)*.004*waterRain*waterDetail;
+        vec2 d1=vec2(.86,.51), d2=vec2(-.42,.91), d3=vec2(.31,-.95);
+        vec2 wave=(d1*sin(dot(p,d1)*2.4+waterTime*1.5)+d2*cos(dot(p,d2)*3.1-waterTime*1.25))*.034;
+        wave+=(d3*sin(dot(p,d3)*6.8+waterTime*2.4)+d1*cos(dot(p,d1)*9.2-waterTime*2.0))*.013*waterDetail;
+        float ripple=sin(length(fract(p*1.9)-.5)*46.-waterTime*12.)*.0055*waterRain*waterDetail;
         vec2 delta=p-waterWake.xy; float distanceToWake=length(delta);
         wave+=normalize(delta+vec2(.001))*sin(distanceToWake*12.-waterTime*7.)*
-          exp(-distanceToWake*.8)*waterWake.z*.018*waterDetail;
+          exp(-distanceToWake*.8)*waterWake.z*.020*waterDetail;
         vec3 tangent=(viewMatrix*vec4(1.,0.,0.,0.)).xyz;
         vec3 bitangent=(viewMatrix*vec4(0.,0.,1.,0.)).xyz;
         normal=normalize(normal+tangent*(wave.x+ripple)+bitangent*(wave.y+ripple));`,

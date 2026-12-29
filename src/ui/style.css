@@ -17,7 +17,6 @@ body {
 [hidden] {
   display: none !important;
 }
-canvas,
 body.cursor-hidden,
 body.cursor-hidden * {
   cursor: none !important;

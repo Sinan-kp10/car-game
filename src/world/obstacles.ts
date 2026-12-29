@@ -1,5 +1,5 @@
 import { pieces } from "./infrastructure.ts";
-import { park, mudAnnex } from "./network.ts";
+import { park, mudAnnex, rockAnnex } from "./network.ts";
 import { structures } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -104,6 +104,7 @@ export function populate(
           ) ||
           park(x, z, 2) ||
           mudAnnex(x, z, 3) ||
+          rockAnnex(x, z, 3) ||
           (Math.abs(z) < 12 && Math.abs(x) > 303 && Math.abs(x) < 335) ||
           y < 0.16 ||
           (Math.abs(x) < 4 && Math.abs(z) < 12)
@@ -137,11 +138,24 @@ export function populate(
             : dist < width + 3.7
               ? 0.11 + seed() * 0.45
               : 0.3 + seed() ** 3 * 3;
-          put(4, x, y, z, h * 1.24, h, h, angle);
-          if (h > 0.17)
-            items.push(
-              R.ColliderDesc.ball(h * 0.89).setTranslation(x, y - 0.15 * h, z),
+          put(4, x, y - h * 0.18, z, h * 1.24, h * 0.88, h, angle);
+          if (h > 0.17) {
+            const rq = new T.Quaternion().setFromAxisAngle(
+              new T.Vector3(0, 1, 0),
+              angle,
             );
+            items.push(
+              R.ColliderDesc.roundCuboid(
+                h * 0.56,
+                h * 0.36,
+                h * 0.48,
+                h * 0.12,
+              )
+                .setTranslation(x, y + h * 0.24, z)
+                .setRotation({ x: rq.x, y: rq.y, z: rq.z, w: rq.w })
+                .setFriction(0.95),
+            );
+          }
         } else if (dist > width - 0.48 && (dist < 18 || j < 215)) {
           const i = seed() < 0.26 ? 2 : 3,
             h = (i === 2 ? 1.98 : 1.06) * (0.42 + seed() * 0.78);

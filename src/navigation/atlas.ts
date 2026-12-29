@@ -1,5 +1,5 @@
 import { trails, bridges } from "../world/network.ts";
-import { size, n, pools, stream, clamp, mudZones } from "../world/map";
+import { size, n, pools, stream, clamp, mudZones, rockZones } from "../world/map";
 import type { Matrix4 } from "three";
 export type Point = { x: number; z: number };
 export const normalized = (x: number) => x / size + 0.5;
@@ -96,6 +96,8 @@ export function relief(heights: Float32Array) {
     c.fillRect(243, 201, 70, 110);
     c.fillStyle = "#5c422c";
     c.fillRect(327, 206, 44, 100);
+    c.fillStyle = "#626059";
+    c.fillRect(178, 206, 54, 90);
     for (const trail of trails) {
       c.beginPath();
       for (const p of trail.points) c.lineTo(p.x, p.z);
@@ -144,6 +146,14 @@ export function relief(heights: Float32Array) {
       m.ellipse(z.x, z.z, z.rx, z.rz, 0, 0, Math.PI * 2);
       m.fill();
       m.fillStyle = "#efe3c8";
+      m.fillText(z.name.toUpperCase(), z.x, z.z + 3);
+    }
+    for (const z of rockZones) {
+      m.fillStyle = "rgba(130, 128, 120, 0.42)";
+      m.beginPath();
+      m.ellipse(z.x, z.z, z.rx, z.rz, 0, 0, Math.PI * 2);
+      m.fill();
+      m.fillStyle = "#e6e2d8";
       m.fillText(z.name.toUpperCase(), z.x, z.z + 3);
     }
     for (const [wx, wz, label] of [
