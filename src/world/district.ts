@@ -1,3 +1,5 @@
+import { waterSurface } from "../rendering/water";
+import { roadFinish, texturedDetail } from "../rendering/surfaces";
 import type { WorldStream } from "../rendering/streaming";
 import * as T from "three";
 import { pieces, boards, clearSite, frame } from "./infrastructure.ts";
@@ -29,33 +31,8 @@ export function district(
   const seed = random(9743),
     tile = 64,
     heights = valleyGrid();
-  const dim = { value: 0 };
-  const asphalt = new T.MeshStandardMaterial({
-    vertexColors: true,
-    side: T.DoubleSide,
-    roughness: 0.91,
-  });
-  asphalt.onBeforeCompile = (s) => {
-    s.uniforms.dim = dim;
-    s.uniforms.sheet = { value: earth };
-    s.vertexShader =
-      "varying vec2 lane;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n lane=position.xz;",
-      );
-    s.fragmentShader =
-      "uniform float dim;uniform sampler2D sheet;varying vec2 lane;\n" +
-      s.fragmentShader
-        .replace(
-          "#include <color_fragment>",
-          "#include <color_fragment>\n diffuseColor.rgb*=.76+texture2D(sheet,.012+.476*abs(fract(lane*.29)*2.-1.)+vec2(.5,0.)).rgb*.82;",
-        )
-        .replace(
-          "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\n if(lane.y>1840.&&lane.y<2320.){float dx=abs(mod(lane.x+60.,120.)-60.);float dz=abs(mod(mod(lane.y-1840.,120.)+5.5,39.)-19.5);totalEmissiveRadiance+=vec3(.31,.18,.055)*dim*exp(-.019*(dx*dx+dz*dz));}",
-        );
-  };
+  const roadSurface = roadFinish();
+  const asphalt = roadSurface.material;
   const roadChunks = new Map<number, { pos: number[]; colors: number[] }>();
   const key = (x: number, z: number) =>
     Math.floor(x / 104) * 100 + Math.floor(z / 104);
@@ -303,6 +280,7 @@ export function district(
   const granite = new T.MeshStandardMaterial({ map: earth, color: 0xbcb5a2 });
   const stone = new T.MeshStandardMaterial({ roughness: 0.77 }),
     lit = new T.MeshBasicMaterial();
+  texturedDetail(stone, "concrete_wall_006", 0.5, 2);
   const geometries = [
     new T.BoxGeometry(),
     new T.CylinderGeometry(0.5, 0.5, 1, 10),
@@ -507,7 +485,7 @@ export function district(
     add(m, kind >= 3 ? 342 : 268);
   }
   // A creek crosses the orchard embankment through a culvert.
-  const creek = new T.PlaneGeometry(880, 7, 220, 1);
+  const creek = new T.PlaneGeometry(880, 7, 220, 6);
   creek.rotateX(-PI / 2);
   const stream = creek.attributes.position;
   for (let i = 0; i < stream.count; i++)
@@ -517,13 +495,10 @@ export function district(
       townY - 0.61,
       stream.getZ(i) + streamLine(stream.getX(i)),
     );
-  add(
-    new T.Mesh(
-      creek,
-      new T.MeshStandardMaterial({ color: 0x487e83, roughness: 0.21 }),
-    ),
-    650,
-  );
+  const creekFinish = waterSurface();
+  const creekMesh = new T.Mesh(creek, creekFinish.material);
+  creekFinish.depth(creekMesh);
+  add(creekMesh, 650);
   // One low-detail draw keeps the valley settlement visible from the lookout.
   const buildings = pieces.filter(
     (p) => p.solid && p.w > 6 && p.h > 3 && p.z > 1820,
@@ -545,10 +520,9 @@ export function district(
   return (p: T.Vector3, q: number, _t: number, wet: number, night: number) => {
     const vista = p.z > 550 && p.z < 1340 && q === 2;
     skyline.visible = vista;
-    dim.value = night;
     lit.color.setScalar(1 + night * 3);
-    asphalt.roughness = 0.9 - wet * 0.57;
-    asphalt.color.setScalar(1 - wet * 0.36);
+    roadSurface.update(wet, _t, q);
+    creekFinish.update(_t, wet, q);
     if (
       q === quality &&
       last.distanceToSquared(p) < 9 &&

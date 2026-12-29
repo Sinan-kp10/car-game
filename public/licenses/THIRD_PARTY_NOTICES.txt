@@ -9,3 +9,4 @@ Barlow Condensed — SIL Open Font License 1.1 — Barlow.txt
 Inter — SIL Open Font License 1.1 — Inter.txt
 
 These terms apply to their respective third-party components.
+Poly Haven environment PBR textures — CC0 1.0 — Poly-Haven.txt

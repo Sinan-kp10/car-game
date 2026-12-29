@@ -23,8 +23,8 @@ export const maxRpm = 6200,
   torqueCutoff = 6050;
 export const powered = (z: number, four: boolean) => z > 0 || four;
 const mass = 2080,
-  spring = 40000,
-  damping = 4700;
+  spring = 34000,
+  damping = 3300;
 const grip = {
   asphalt: 0.92,
   deep: 0.46,
@@ -65,12 +65,15 @@ export class Drive {
     x: s * 0.944,
     z: i < 2 ? -1.44 : 1.44,
     travel: 0.4,
+    previousTravel: 0.4,
     spin: 0,
+    previousSpin: 0,
     slip: 0,
     contact: false,
     load: 0,
     kind: "dirt" as keyof typeof grip,
     point: new V(),
+    normal: new V(0, 1, 0),
   }));
   justReset = true;
   traffic?: Traffic;
@@ -190,9 +193,9 @@ export class Drive {
     this.parking = this.braking = false;
     this.speed = this.throttle = this.steer = this.shift = 0;
     for (const t of this.wheels) {
-      t.spin = t.slip = 0;
+      t.spin = t.previousSpin = t.slip = 0;
       t.contact = false;
-      t.travel = 0.4;
+      t.travel = t.previousTravel = 0.4;
       t.point.set(0, 0, 0);
       t.kind = "dirt";
     }
@@ -328,13 +331,15 @@ export class Drive {
       true,
     );
     for (const t of this.wheels) {
+      t.previousSpin = t.spin;
+      t.previousTravel = t.travel;
       origin.set(t.x, 0.23, t.z).applyQuaternion(q).add(p);
       down.copy(up).negate();
       Object.assign(this.ray.origin, origin);
       Object.assign(this.ray.dir, down);
       const hit = w.castRayAndGetNormal(
         this.ray,
-        1.27,
+        1.36,
         true,
         undefined,
         undefined,
@@ -344,15 +349,16 @@ export class Drive {
       t.contact = !!hit;
       t.load = 0;
       if (!hit) {
-        t.travel = 0.58;
+        t.travel = 0.64;
         t.spin -= (dt * speed) / radius;
         t.slip = 0;
         continue;
       }
       const length = hit.timeOfImpact - 0.23 - radius;
-      t.travel = clamp(length, 0.18, 0.58);
+      t.travel = clamp(length, 0.16, 0.64);
       const pt = t.point.copy(origin).addScaledVector(up, -hit.timeOfImpact);
       normal.copy(hit.normal);
+      t.normal.copy(normal);
       if (normal.dot(up) < 0.25) {
         t.contact = false;
         continue;
@@ -365,8 +371,14 @@ export class Drive {
       local.copy(b.velocityAtPoint(pt));
       const vertical = local.dot(normal);
       const load = (t.load = clamp(
-        (0.525 - length) * spring -
-          (vertical < 0 ? damping : damping * 1.18) * vertical,
+        (0.55 - length) * spring +
+          // Progressive bump stop; digressive compression prevents sharp impacts
+          // from producing a single excessive impulse. Rebound controls oscillation.
+          Math.max(0, 0.25 - length) ** 2 * 240000 -
+          (vertical < 0
+            ? damping / (1 + Math.abs(vertical) * 0.16)
+            : damping * 1.42) *
+            vertical,
         0,
         22500,
       ));
@@ -389,9 +401,17 @@ export class Drive {
       let fy = -lateral * (locked ? 1800 : 12500);
       const scale = Math.min(1, limit / (Math.hypot(fx, fy) + 0.001));
       t.slip = (1 - scale) * Math.min(1, Math.abs(drive) / 3000);
+      const tractionSlip =
+        Math.min(
+          1,
+          Math.abs(lateral) / 3 +
+            (this.braking || locked ? Math.abs(longitudinal) / 6 : 0),
+        ) *
+        (1 - scale);
       if (!locked)
         t.spin -=
           (dt * (longitudinal + t.slip * Math.sign(drive) * 4)) / radius;
+      t.slip = Math.max(t.slip, tractionSlip);
       impulse
         .copy(normal)
         .multiplyScalar(load)
@@ -405,7 +425,7 @@ export class Drive {
       const left = this.wheels[axle],
         right = this.wheels[axle + 1];
       if (!left.contact || !right.contact) continue;
-      const rate = (axle ? 7200 : 9000) * (this.low ? 0.38 : 1);
+      const rate = (axle ? 6200 : 8200) * (this.low ? 0.28 : 1);
       const force = clamp(
         (right.travel - left.travel) * rate,
         -Math.min(left.load, right.load) * 0.4,

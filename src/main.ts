@@ -1,3 +1,4 @@
+import { loadSurfaceMaps } from "./rendering/surfaces";
 import { challenges } from "./world/trials";
 import { controls as bind } from "./input/bindings";
 import { createDrivingControls, controlsMarkup } from "./ui/controls";
@@ -23,6 +24,7 @@ import {
   LogOut,
 } from "lucide";
 import * as T from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { Drive, dt } from "./vehicle/drive";
 import { view } from "./rendering/view";
 import { AudioBus } from "./audio/audio";
@@ -500,18 +502,20 @@ async function start() {
       renderer = new T.WebGLRenderer({ canvas, antialias: true });
       document.body.prepend(canvas);
       input(canvas);
-      await stage(20, "Loading forest and ground textures");
+      await stage(20, "Loading forest, ground, and vehicle assets");
       const loader = new T.TextureLoader();
-      const [earth, plants] = await Promise.all(
-        ["earth", "plants"].map((name) =>
-          loader.loadAsync("./assets/" + name + ".png"),
-        ),
-      );
+      const gltfLoader = new GLTFLoader();
+      const [earth, plants, vehicleModel] = await Promise.all([
+        loader.loadAsync("./assets/earth.png"),
+        loader.loadAsync("./assets/plants.png"),
+        gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb"),
+        loadSurfaceMaps(),
+      ]);
       await document.fonts.ready;
       await stage(35, "Generating the mountain trails");
       d = new Drive();
       await stage(50, "Building the forest and vehicle");
-      game = view(renderer, d, earth, plants, signal);
+      game = view(renderer, d, earth, plants, signal, vehicleModel.scene);
       map = navigation(hud, game.base, d, toggleMap, signal, notify);
       game.quality(prefs.quality === 0 ? autoQuality : prefs.quality - 1);
       syncWeather();

@@ -1,0 +1,19 @@
+Poly Haven texture assets — CC0 1.0 Universal
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Local 1K JPEG albedo, OpenGL normal, roughness and ambient occlusion maps:
+
+asphalt_02 — Rob Tuytel
+https://polyhaven.com/a/asphalt_02
+
+concrete_wall_006 — Charlotte Baglioni (photography), Dario Barresi (processing)
+https://polyhaven.com/a/concrete_wall_006
+
+forest_ground_04 — Rob Tuytel (photography/processing), Rico Cilliers (adjustment)
+https://polyhaven.com/a/forest_ground_04
+
+Downloaded from each asset's files endpoint at https://api.polyhaven.com/.
+These assets are dedicated to the public domain under CC0 1.0. No attribution
+is required; source and author credits are retained here for provenance.
+The supplied player-vehicle.glb is a user-provided asset, not a Poly Haven asset.

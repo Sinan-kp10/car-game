@@ -1,3 +1,5 @@
+import { texturedDetail } from "../rendering/surfaces";
+import { waterSurface } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
 import { district } from "./district.ts";
 import { structures } from "./structures.ts";
@@ -68,6 +70,7 @@ export function landscape(
  `,
         );
   };
+  texturedDetail(terrain, "forest_ground_04", 0.65, 3.2);
   const chunks: T.Mesh[] = [];
   const B = 40;
   const ids = [1, 2, 4].map((stride) => {
@@ -312,6 +315,7 @@ export function landscape(
   }
   rock.computeVertexNormals();
   const stone = new T.MeshStandardMaterial({ map: earth, color: 0xb2af96 });
+  texturedDetail(stone, "forest_ground_04", 0.6, 2.4);
   // Spatially batch compatible props. A single box and one cylinder serve
   // the whole network, and chunk activation stays independent of graphics.
   const boxGeometry = new T.BoxGeometry(),
@@ -325,6 +329,7 @@ export function landscape(
     stone: 0x706d64,
   };
   const compound = new T.MeshStandardMaterial({ roughness: 0.78 });
+  texturedDetail(compound, "concrete_wall_006", 0.35, 2);
   const batchesBySite = new Map<string, typeof structures>();
   for (const b of structures) {
     const id = [Math.round(b.x / 72), Math.round(b.z / 72), b.log].join("/");
@@ -402,31 +407,19 @@ export function landscape(
     logs.setMatrixAt(i, log.matrix);
   });
   scene.add(logs);
-  const waterMat = new T.MeshStandardMaterial({
-    color: 0x314346,
-    roughness: 0.19,
-    metalness: 0.31,
-    transparent: true,
-    opacity: 0.61,
-  });
-  waterMat.onBeforeCompile = (s) => {
-    s.uniforms.tick = time;
-    s.fragmentShader =
-      "uniform float tick;\n" +
-      s.fragmentShader.replace(
-        "#include <normal_fragment_maps>",
-        "#include <normal_fragment_maps>\n normal.xy+=.026*sin(vViewPosition.xy*27.+tick*2.+sin(vViewPosition.yz*14.)); normal=normalize(normal);",
-      );
-  };
-  const water = new T.Mesh(new T.PlaneGeometry(890, 27), waterMat);
+  const waterFinish = waterSurface();
+  const waterMat = waterFinish.material;
+  const water = new T.Mesh(new T.PlaneGeometry(890, 27, 128, 12), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0.084;
+  waterFinish.depth(water);
   scene.add(water);
   for (const [x, z, h] of pools) {
     const pool = new T.Mesh(new T.CircleGeometry(1, 32), waterMat);
     pool.rotation.x = -Math.PI / 2;
     pool.scale.set(1.99, 2.92, 1);
     pool.position.set(x, h, z);
+    waterFinish.depth(pool);
     scene.add(pool);
   }
   // distant ridgelines
@@ -479,11 +472,18 @@ export function landscape(
   return (p: T.Vector3, q: number, wet: number, t: number, night = 0) => {
     valley(p, q, t, wet, night);
     peaks.material.color.setScalar(1 - night * 0.986);
-    waterMat.roughness = q === 0 ? 0.46 : 0.19;
+    waterFinish.update(
+      t,
+      wet,
+      q,
+      p.x,
+      p.z,
+      d.wheels.some((w) => w.kind === "water" && w.contact) ? d.speed : 0,
+    );
     peaks.position.set(p.x, p.y, p.z);
     peaks.visible = (scene.fog as T.FogExp2).density < 0.012;
     time.value = t;
-    terrain.roughness = 0.91 - wet * 0.63;
+    terrain.roughness = 0.94 - wet * 0.38;
     terrain.color.setScalar(1 - wet * 0.4);
     if (
       q === lastQ &&

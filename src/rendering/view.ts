@@ -1,8 +1,8 @@
+import { puddleAt, surfaceMaps } from "./surfaces";
 import { WorldStream } from "./streaming";
 import { Traffic } from "../traffic/traffic";
 import { fleet } from "../traffic/fleet";
 import { people } from "../traffic/people";
-import { cabin } from "../cockpit/cabin";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -11,18 +11,38 @@ import { suv } from "../vehicle/suv";
 import type { Drive } from "../vehicle/drive";
 import { landscape } from "../world/world";
 const V = T.Vector3;
+const dustySurfaces = new Set([
+  "dirt",
+  "gravel",
+  "sand",
+  "grass",
+  "mud",
+  "clay",
+  "deep",
+]);
 export function view(
   renderer: T.WebGLRenderer,
   d: Drive,
   earth: T.Texture,
   plants: T.Texture,
   signal: AbortSignal,
+  vehicleModel?: T.Object3D,
 ) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(57, 1, 0.055, 1600),
-    { car, update, finish, disposeMaterials, exterior, resetMud } = suv();
+    { car, update, finish, driver, configure } = suv(vehicleModel);
   scene.add(car);
-  const inside = cabin(car, scene, renderer);
+  configure(d);
+  const cabinFill = new T.PointLight(0xdce9ff, 0, 2.4, 2);
+  cabinFill.position.set(-0.38, 0.98, -0.36);
+  car.add(cabinFill);
+  const headMotion = new V(),
+    headTarget = new V();
+  const upAxis = new V(0, 1, 0),
+    shadowCenter = new V();
+  const shadowRotation = new T.Quaternion(),
+    bodyAngles = new T.Euler(0, 0, 0, "YXZ");
+  let lastSpeed = 0;
   let lastMode = -1;
 
   const traffic = (d.traffic = new Traffic()),
@@ -33,15 +53,15 @@ export function view(
   const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
   const base = atlas.finish();
   const sun = new T.DirectionalLight(0xffe2b2, 2.8),
-    skyLight = new T.HemisphereLight(0xeaf6ff, 0xb29c77, 1.35);
+    skyLight = new T.HemisphereLight(0xe4eeff, 0x8b8675, 1.35);
   scene.add(sun, sun.target, skyLight);
   sun.castShadow = true;
-  sun.shadow.normalBias = 0.038;
+  sun.shadow.normalBias = 0.022;
   sun.shadow.bias = -0.00022;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.02;
   const env = document.createElement("canvas");
   env.width = 512;
   env.height = 256;
@@ -125,7 +145,7 @@ export function view(
     const sprite = new T.Sprite(dust.clone());
     sprite.visible = false;
     scene.add(sprite);
-    return { sprite, life: 0, v: new V() };
+    return { sprite, life: 0, splash: false, v: new V() };
   });
   const shadow = new T.Mesh(
     new T.PlaneGeometry(3.72, 7.3),
@@ -139,7 +159,7 @@ export function view(
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.844;
-  car.add(shadow);
+  scene.add(shadow);
   const contacts = d.wheels.map(() => {
     const m = shadow.clone();
     m.scale.set(0.21, 0.145, 1);
@@ -201,12 +221,27 @@ export function view(
     camera.updateProjectionMatrix();
   }
   const original = [earth.image, plants.image];
+  const surfaceSources = Object.values(surfaceMaps).map((texture) => ({
+    texture,
+    image: texture.image,
+  }));
   function quality(q: number) {
     state.quality = q;
     resolution = 1;
     budgetTime = budgetFrames = 0;
     d.trafficQuality = q;
     finish(q);
+    for (const { texture, image } of surfaceSources) {
+      texture.dispose();
+      if (q === 0) {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 512;
+        canvas.getContext("2d")!.drawImage(image, 0, 0, 512, 512);
+        texture.image = canvas;
+      } else texture.image = image;
+      texture.anisotropy = [1, 4, 8][q];
+      texture.needsUpdate = true;
+    }
     resize();
     const range = [16, 26, 39][q];
     Object.assign(sun.shadow.camera, {
@@ -279,7 +314,11 @@ export function view(
       sunTone.setHex([0xffc888, 0xffe2b2, 0xff8e50, 0x919eca][state.day]),
       blend,
     );
-    d.wet += ((w === 2 ? 1 : 0) - d.wet) * blend;
+    d.wet +=
+      ((w === 2 ? 1 : 0) - d.wet) * (1 - Math.exp(-dt / (w === 2 ? 18 : 55)));
+    cabinFill.intensity = state.mode
+      ? 0.24 * (1 - night) * (w === 2 ? 0.65 : 1) + 0.015
+      : 0;
     sky.material.uniforms.cloud.value +=
       ((w ? 1 : 0) - sky.material.uniforms.cloud.value) * blend;
     sky.position.copy(p);
@@ -310,6 +349,23 @@ export function view(
       .copy(p)
       .add(new V(state.day === 0 ? 57 : -57, 48 - warm * 25, 24));
     sun.target.position.copy(p);
+    sun.updateMatrixWorld(true);
+    sun.target.updateMatrixWorld(true);
+    sun.shadow.updateMatrices(sun);
+    const shadowCamera = sun.shadow.camera;
+    shadowCenter
+      .copy(p)
+      .applyQuaternion(shadowRotation.copy(shadowCamera.quaternion).invert());
+    const texel =
+      (shadowCamera.right - shadowCamera.left) / sun.shadow.mapSize.x;
+    shadowCenter.x =
+      Math.round(shadowCenter.x / texel) * texel - shadowCenter.x;
+    shadowCenter.y =
+      Math.round(shadowCenter.y / texel) * texel - shadowCenter.y;
+    shadowCenter.z = 0;
+    shadowCenter.applyQuaternion(shadowCamera.quaternion);
+    sun.position.add(shadowCenter);
+    sun.target.position.add(shadowCenter);
     rain.visible = w === 2;
     if (rain.visible) {
       rain.position.copy(p);
@@ -324,16 +380,28 @@ export function view(
     }
     for (let j = 0; j < 2; j++) {
       const wheel = d.wheels[j + 2],
-        point = wheel.point;
+        point = wheel.point,
+        soft =
+          wheel.kind === "mud" ||
+          wheel.kind === "clay" ||
+          wheel.kind === "sand" ||
+          wheel.kind === "dirt" ||
+          wheel.kind === "deep" ||
+          wheel.kind === "grass",
+        shouldMark = soft
+          ? wheel.slip > 0.08 || Math.abs(d.speed) > 1.5
+          : wheel.slip > 0.25;
       if (
         wheel.contact &&
         wheel.kind !== "water" &&
         wheel.kind !== "wood" &&
+        shouldMark &&
         previous[j].distanceToSquared(point) > 0.145
       ) {
         stamp.position.copy(point);
         stamp.position.y += 0.025;
-        stamp.quaternion.copy(car.quaternion);
+        stamp.quaternion.setFromUnitVectors(upAxis, wheel.normal);
+        stamp.rotateY(bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y);
         stamp.updateMatrix();
         marks.setMatrixAt(mark++ % 380, stamp.matrix);
         marks.count = Math.min(380, mark);
@@ -343,11 +411,28 @@ export function view(
     }
     if (Math.abs(d.speed) > 1 || d.wheels.some((w) => w.slip > 0.12))
       for (const t of d.wheels) {
-        if (!t.contact || Math.random() > dt * (5 + q * 7)) continue;
+        const soft = dustySurfaces.has(t.kind);
+        const wet =
+          t.kind === "water" ||
+          puddleAt(t.point.x, t.point.z, d.wet) > 0.12 ||
+          d.wet > 0.7;
+        const wheelSpeed = Math.abs(t.spin - t.previousSpin) * 0.483 * 120;
+        const intensity = Math.min(
+          2,
+          (wheelSpeed + Math.abs(d.speed)) / 16 + t.slip * 2,
+        );
+        if (
+          !t.contact ||
+          (!soft && !wet) ||
+          Math.random() > dt * (5 + q * 7) * intensity
+        )
+          continue;
         const a = particles[index++ % particles.length],
           s = a.sprite,
-          water = t.kind === "water" || d.wet > 0.5;
+          water = wet;
         a.life = 1;
+        a.splash =
+          water || t.kind === "deep" || t.kind === "mud" || t.kind === "clay";
         s.visible = true;
         s.position.copy(t.point);
         s.material.color.setHex(
@@ -365,18 +450,29 @@ export function view(
       }
     for (const a of particles)
       if (a.life > 0) {
-        a.life = Math.max(0, a.life - dt * 1.3);
+        a.life = Math.max(0, a.life - dt * (a.splash ? 2.1 : 1.3));
         a.sprite.visible = a.life > 0;
-        a.sprite.material.opacity = 0.59 * a.life;
-        a.sprite.scale.setScalar(0.21 + (1 - a.life) * 1.25);
+        a.sprite.material.opacity = 0.59 * a.life * (1 - night * 0.75);
+        a.sprite.scale.setScalar(
+          a.splash ? 0.065 + (1 - a.life) * 0.18 : 0.21 + (1 - a.life) * 1.25,
+        );
         a.sprite.position.addScaledVector(a.v, dt);
-        a.v.y -= dt * 2;
+        a.v.y -= dt * (a.splash ? 7 : 2);
       }
+    shadow.visible = q === 0 && d.wheels.some((w) => w.contact);
+    shadow.position.set(p.x, ground(p.x, p.z) + 0.018, p.z);
+    shadow.rotation.set(
+      -Math.PI / 2,
+      0,
+      -new T.Euler().setFromQuaternion(car.quaternion, "YXZ").y,
+    );
     for (let i = 0; i < 4; i++) {
       const m = contacts[i],
         wheel = d.wheels[i];
-      m.visible = wheel.contact;
-      m.quaternion.copy(car.quaternion).multiply(tilt);
+      m.visible = q === 0 && wheel.contact;
+      m.quaternion
+        .setFromUnitVectors(new V(0, 1, 0), wheel.normal)
+        .multiply(tilt);
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
@@ -392,9 +488,8 @@ export function view(
     const target = p.clone().add(new V(0, 0.53, 0));
     if (state.mode !== lastMode) {
       lastMode = state.mode;
-      exterior(!state.mode);
-      inside.root.visible = !!state.mode;
-      camera.fov = state.mode ? 69 : 57;
+
+      camera.fov = state.mode ? 63 : 57;
       camera.near = state.mode ? 0.024 : 0.055;
       camera.updateProjectionMatrix();
     }
@@ -403,17 +498,24 @@ export function view(
         state.orbit *= Math.exp(-dt * 3);
         state.pitch += (0.234 - state.pitch) * blend;
       }
-      inside.update(
-        d,
-        dt,
-        time,
-        q,
-        w === 2,
-        camera,
-        state.orbit,
-        state.pitch,
-        state.snap,
+      const acceleration =
+        dt > 0 ? T.MathUtils.clamp((d.speed - lastSpeed) / dt, -8, 8) : 0;
+      headMotion.lerp(
+        headTarget.set(
+          -d.steer * Math.min(0.02, Math.abs(d.speed) * 0.002),
+          T.MathUtils.clamp(-d.body.linvel().y * 0.003, -0.012, 0.012),
+          acceleration * 0.002,
+        ),
+        state.snap ? 1 : 1 - Math.exp(-dt * 7),
       );
+      camera.position
+        .copy(driver)
+        .add(headMotion)
+        .applyQuaternion(car.quaternion)
+        .add(car.position);
+      camera.quaternion.copy(car.quaternion);
+      camera.rotateY(state.orbit);
+      camera.rotateX(0.234 - state.pitch - 0.08);
     } else {
       if (performance.now() - state.last > 2400 && Math.abs(d.speed) > 1) {
         state.orbit *= Math.exp(-dt * 2);
@@ -449,6 +551,7 @@ export function view(
       );
       camera.lookAt(target.addScaledVector(rear, -1.38));
     }
+    lastSpeed = d.speed;
     state.snap = false;
     renderer.render(scene, camera);
   }
@@ -471,9 +574,8 @@ export function view(
         }
       }
     });
-    inside.dispose();
-    disposeMaterials();
     sun.shadow.dispose();
+    for (const texture of Object.values(surfaceMaps)) resources.add(texture);
     for (const r of resources) r.dispose();
   }
   return {
@@ -507,7 +609,6 @@ export function view(
     dispose,
     restart() {
       mark = marks.count = 0;
-      resetMud();
       for (const a of particles) {
         a.sprite.visible = false;
         a.life = 0;

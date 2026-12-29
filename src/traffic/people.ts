@@ -7,7 +7,7 @@ import type { Drive } from "../vehicle/drive.ts";
 const { sin, cos, PI } = Math;
 export const finish = new T.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.7,
+  roughness: 0.88,
 });
 // Bake rigid parts attached to each animated joint into one coloured draw.
 export class Parts {
@@ -38,6 +38,7 @@ export class Parts {
     const m = new T.Mesh(mergeGeometries(this.list), finish);
     for (const geometry of this.list) geometry.dispose();
     m.castShadow = true;
+    m.receiveShadow = true;
     parent.add(m);
     this.list = [];
     return m;
@@ -187,12 +188,19 @@ export function person(id: number, seated = false, rider = false) {
     torso.rotation.y = stride * 0.14;
     torso.rotation.x = rider ? -0.14 : -0.027;
     torso.scale.y = 1 + 0.006 * sin(t);
-    head.rotation.y = sin(t * 0.36) * 0.32;
+    head.rotation.y = sin(t * 0.23) * (gait > 0.2 ? 0.09 : 0.22);
     for (const { s, shoulder, elbow, knee, thigh } of limbs) {
-      thigh.rotation.x = sit ? 1.42 : s * stride * 0.53;
-      knee.rotation.x = sit
-        ? -1.57
-        : -0.064 - gait * Math.max(0, s * cos(t)) * 0.69;
+      // Stance moves the foot backward at the travel speed; swing lifts the toe.
+      const cycle = (((t / (2 * PI) + (s > 0 ? 0.5 : 0)) % 1) + 1) % 1;
+      const stance = cycle < 0.5;
+      const phase = stance ? cycle * 2 : (cycle - 0.5) * 2;
+      const footZ =
+        (stance ? -0.3 + phase * 0.6 : 0.3 * cos(phase * PI)) * gait;
+      const footY = -0.83 + (stance ? 0 : sin(phase * PI) * 0.1) * gait;
+      const reach = Math.min(0.866, Math.hypot(footY, footZ));
+      const bend = Math.acos(reach / 0.868);
+      thigh.rotation.x = sit ? 1.42 : Math.atan2(-footZ, -footY) + bend;
+      knee.rotation.x = sit ? -1.57 : -2 * bend;
       shoulder.rotation.x = seated
         ? 0.86
         : sit
@@ -268,12 +276,21 @@ export function people(scene: T.Scene) {
       const batch = new T.InstancedMesh(joint.geometry, finish, 28);
       batch.count = 0;
       batch.castShadow = true;
+      batch.receiveShadow = true;
       batch.frustumCulled = false;
       scene.add(batch);
       parts.push({ joint, batch });
     });
     return { ...rig, parts };
   });
+  const motion = routes.map(() => ({
+    x: 0,
+    z: 0,
+    time: -1,
+    phase: 0,
+    gait: 0,
+    angle: 0,
+  }));
   let next = 0;
   const skip = new Set<number>(),
     missed = new Set<number>();
@@ -335,10 +352,31 @@ export function people(scene: T.Scene) {
         ((x < 0 && z > 2208 && z < 2312) || (x > 0 && z > 2088 && z < 2192))
       )
         y = townY + 0.038;
+      const movement = motion[i];
+      const elapsed = movement.time < 0 ? 0 : time - movement.time;
+      if (elapsed > 0 && elapsed < 0.4) {
+        const distance = Math.hypot(x - movement.x, z - movement.z);
+        movement.phase += (distance * 2 * PI) / 1.2;
+        movement.gait += (walk - movement.gait) * (1 - Math.exp(-elapsed * 7));
+        const turn = Math.atan2(
+          Math.sin(angle - movement.angle),
+          Math.cos(angle - movement.angle),
+        );
+        movement.angle += turn * (1 - Math.exp(-elapsed * 5));
+      } else {
+        movement.angle = angle;
+        movement.gait = walk;
+      }
+      movement.x = x;
+      movement.z = z;
+      movement.time = time;
+      t = movement.gait > 0.01 ? movement.phase : time * 0.8 + i;
+      walk = movement.gait;
+      angle = movement.angle;
       const sit = r.type === 4;
       rig.root.position.set(
         x,
-        y + (walk ? 0.029 * Math.abs(cos(t)) : 0) - (sit ? 0.35 : 0),
+        y + (walk ? 0.012 * Math.abs(cos(t)) : 0) - (sit ? 0.35 : 0),
         z,
       );
       rig.root.rotation.y = angle;

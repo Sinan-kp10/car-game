@@ -16,7 +16,7 @@ for (const p of all("public")) {
 }
 for (const file of output)
   assert(
-    /^dist\/(index\.html|licenses\/[^/]+\.txt|assets\/[^/]+\.(woff2|js|css|png|svg))$/.test(
+    /^dist\/(index\.html|licenses\/[^/]+\.txt|assets\/[^/]+\.(woff2|js|css|png|svg)|assets\/pbr\/(asphalt|concrete_wall_006|forest_ground_04)-(AO|Diffuse|Rough|nor_gl)\.jpg|models\/vehicles\/player-vehicle\.glb)$/.test(
       file,
     ),
     file,

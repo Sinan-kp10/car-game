@@ -2,6 +2,15 @@
 
 All runtime resources are local. There is no music.
 
+## Current vehicle and PBR assets
+
+- `public/models/vehicles/player-vehicle.glb` is the user-supplied **Jeep Wrangler Rubicon 4xe (2024)** by geyges. Its embedded metadata identifies the [Sketchfab source](https://sketchfab.com/3d-models/jeep-wrangler-rubicon-4xe-2024-adb95fac0f624ba7aae815ae63da571a) and Sketchfab Standard license. It is not an original procedural TrailForge asset or CC0. The integration preserves the supplied textures and geometry; source GLB bytes are unchanged by this work.
+- `public/assets/pbr/` contains 1K JPEG albedo, OpenGL normal, roughness and AO maps from Poly Haven: [Asphalt 02](https://polyhaven.com/a/asphalt_02), [Concrete Wall 006](https://polyhaven.com/a/concrete_wall_006), and [Forest Ground 04](https://polyhaven.com/a/forest_ground_04). These are CC0; authors and license links are in `public/licenses/Poly-Haven.txt`.
+- PBR maps use sRGB only for albedo. Data maps remain linear. Low uploads 512px maps; Medium/High upload 1K environment maps. Vehicle maps are capped at 512/1024/2048px respectively, retaining original source images for quality changes.
+- The imported cabin replaces the former procedural cabin, hands and mirror assembly. Pedestrians remain original shared, articulated project geometry, with revised gait and turning.
+
+The following sections record the original asset history; references to a fictional SUV and procedural cabin describe the replaced implementation.
+
 - The menu key art in public/assets/menu.png and the foliage and terrain sheets in public/assets/plants.png and public/assets/earth.png were generated for this project with OpenAI image generation. No third-party reference files or commercial game assets were supplied. These are generated works, without a claimed CC0 designation.
 - The mountain emblem in public/assets/mark.svg, SUV geometry and paint, terrain, scene layout, sign lettering, particles, environment lighting and Web Audio synthesis are original project work. The SUV is fictional and unbranded.
 - Barlow Condensed by the Barlow Project Authors and Inter by the Inter Project Authors are bundled via @fontsource. Both use the SIL Open Font License 1.1. See public/licenses/Barlow.txt and public/licenses/Inter.txt.
