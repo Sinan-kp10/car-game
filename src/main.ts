@@ -75,6 +75,14 @@ function input(canvas: HTMLCanvasElement) {
     },
     { signal },
   );
+  let skipCamDelta = false;
+  document.addEventListener(
+    "pointerlockchange",
+    () => {
+      skipCamDelta = true;
+    },
+    { signal },
+  );
   canvas.addEventListener(
     "pointerdown",
     (e) => {
@@ -87,27 +95,36 @@ function input(canvas: HTMLCanvasElement) {
         return;
       e.preventDefault();
       canvas.focus({ preventScroll: true });
-      if (
+      const canLock =
         !document.pointerLockElement &&
         modal.hidden &&
         !map?.open &&
-        document.getElementById("driving-controls-panel")?.hidden !== false
-      ) {
+        document.getElementById("driving-controls-panel")?.hidden !== false;
+      if (canLock) {
         try {
           Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
         } catch {}
+      } else if (!document.pointerLockElement) {
+        canvas.setPointerCapture(e.pointerId);
       }
-      canvas.setPointerCapture(e.pointerId);
       pointer = e.pointerId;
       game.state.dragging = true;
     },
     { signal },
   );
-  canvas.addEventListener(
+  // Listen on window during pointer lock because some browsers dispatch locked pointermove on document/window.
+  window.addEventListener(
     "pointermove",
     (e) => {
-      if (!playing || d.selecting || e.pointerId !== pointer) return;
+      if (!playing || d.selecting) return;
+      const locked = document.pointerLockElement === canvas;
+      if (locked ? !(e.buttons & 3) && !game.state.dragging : e.pointerId !== pointer)
+        return;
       if (!(e.buttons & 3)) return endDrag();
+      if (skipCamDelta) {
+        skipCamDelta = false;
+        return;
+      }
       const s = game.state,
         f = 0.001 + prefs.sensitivity * 0.000078;
       s.last = performance.now();
@@ -126,10 +143,18 @@ function input(canvas: HTMLCanvasElement) {
     "pointercancel",
     "lostpointercapture",
   ] as const)
-    canvas.addEventListener(
+    window.addEventListener(
       event,
       (e) => {
-        if (e.pointerId === pointer) endDrag();
+        // Requesting pointer lock revokes pointer capture; never cancel an active drag during lock.
+        if (event === "lostpointercapture" && document.pointerLockElement === canvas)
+          return;
+        if (
+          pointer !== undefined &&
+          (e.pointerId === pointer ||
+            (event === "pointerup" && document.pointerLockElement === canvas))
+        )
+          endDrag();
       },
       { signal },
     );
