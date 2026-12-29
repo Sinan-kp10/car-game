@@ -525,7 +525,35 @@ export function fleet(scene: T.Scene) {
     return car;
   });
   const pool = specs.map(() => [] as ReturnType<typeof vehicle>[]);
-  const lightGroups = [] as { z: number; side: boolean; head: T.Mesh }[];
+  const dimMats = {
+    red: new T.MeshStandardMaterial({
+      color: 0x3b0d0d,
+      emissive: 0x220404,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+    amber: new T.MeshStandardMaterial({
+      color: 0x3b2a08,
+      emissive: 0x221602,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+    green: new T.MeshStandardMaterial({
+      color: 0x0a3316,
+      emissive: 0x041e0b,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+  };
+  const lightGroups = [] as {
+    z: number;
+    side: boolean;
+    group: T.Group;
+    lenses: { red: T.Mesh; amber: T.Mesh; green: T.Mesh };
+  }[];
   const housing = new T.BoxGeometry(0.48, 1.33, 0.37),
     dark = new T.MeshStandardMaterial({ color: 0x272826 });
   const bulb = new T.SphereGeometry(0.153, 10, 8);
@@ -558,12 +586,20 @@ export function fleet(scene: T.Scene) {
       h.position.set(4.5, 5.41, 0);
       h.scale.set(1.41, 1.26, 1.17);
       g.add(h);
-      const head = new T.Mesh(bulb, mats.red);
-      head.position.set(4.5, 0, 0.246);
-      head.scale.setScalar(1.36);
-      g.add(head);
+      const makeLens = (y: number, mat: T.Material) => {
+        const m = new T.Mesh(bulb, mat);
+        m.position.set(4.5, y, 0.246);
+        m.scale.setScalar(1.36);
+        g.add(m);
+        return m;
+      };
+      const lenses = {
+        red: makeLens(5.91, dimMats.red),
+        amber: makeLens(5.41, dimMats.amber),
+        green: makeLens(4.91, dimMats.green),
+      };
       scene.add(g);
-      lightGroups.push({ z, side: i % 2 === 1, head });
+      lightGroups.push({ z, side: i % 2 === 1, group: g, lenses });
     }
   const counts = new Uint8Array(specs.length);
   const update = (d: Drive, traffic: Traffic, q: number, night: number) => {
@@ -571,12 +607,12 @@ export function fleet(scene: T.Scene) {
     for (const m of stationary)
       m.visible = m.position.distanceToSquared(d.position) < 17000;
     counts.fill(0);
-    for (const { z, side, head } of lightGroups) {
-      head.parent!.visible = Math.abs(d.position.z - z) < 170;
+    for (const { z, side, group, lenses } of lightGroups) {
+      group.visible = Math.abs(d.position.z - z) < 170;
       const lamp = light(phase(traffic.clock, z), side);
-      head.position.y =
-        lamp === "green" ? 4.91 : lamp === "amber" ? 5.41 : 5.91;
-      head.material = mats[lamp];
+      lenses.red.material = lamp === "red" ? mats.red : dimMats.red;
+      lenses.amber.material = lamp === "amber" ? mats.amber : dimMats.amber;
+      lenses.green.material = lamp === "green" ? mats.green : dimMats.green;
     }
     for (const c of traffic.active) {
       const dist = d.position.distanceTo(c.p);

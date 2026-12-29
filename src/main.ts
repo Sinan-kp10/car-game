@@ -160,10 +160,29 @@ const menu = el("menu"),
   hud = el("hud"),
   modal = document.querySelector("aside")!,
   stats = document.querySelector("pre")!;
-const presets = ["Low", "Medium", "High"],
-  weather = ["Sunny", "Cloudy", "Rainy", "Foggy"];
+const presets = ["Auto", "Low", "Medium", "High"],
+  weather = ["Automatic", "Sunny", "Cloudy", "Rainy", "Foggy"];
+let autoQuality = 2,
+  autoBudgetTime = 0,
+  autoBudgetFrames = 0,
+  autoCooldown = 0;
+let autoWeather = 0,
+  weatherTimer = 45 + Math.random() * 45;
+function syncWeather(dt = 0) {
+  if (!game) return;
+  if (prefs.weather === 0) {
+    weatherTimer -= dt;
+    if (weatherTimer <= 0) {
+      autoWeather = (autoWeather + 1 + Math.floor(Math.random() * 3)) % 4;
+      weatherTimer = 45 + Math.random() * 45;
+    }
+    game.state.weather = autoWeather;
+  } else {
+    game.state.weather = prefs.weather - 1;
+  }
+}
 const defaults = {
-  quality: 1,
+  quality: 0,
   weather: 0,
   day: 1,
   master: 70,
@@ -178,6 +197,7 @@ const prefs = { ...defaults };
 let hasPrefs = false;
 try {
   Object.assign(prefs, JSON.parse(localStorage.trailforge));
+  if (prefs.quality > 3) prefs.quality = 3;
   hasPrefs = true;
 } catch {}
 let game: ReturnType<typeof view>,
@@ -241,10 +261,12 @@ function save() {
   }
   icons();
   if (game) {
-    game.state.weather = prefs.weather;
+    syncWeather();
     game.state.day = prefs.day;
     d.setManual(prefs.manual);
-    if (game.state.quality !== prefs.quality) game.quality(prefs.quality);
+    const targetQ =
+      prefs.quality === 0 ? autoQuality : Math.max(0, prefs.quality - 1);
+    if (game.state.quality !== targetQ) game.quality(targetQ);
   }
 }
 function fullscreen(on: boolean) {
@@ -423,11 +445,45 @@ function showMenu(pause: boolean) {
     );
 }
 const frame = () => new Promise(requestAnimationFrame);
-async function stage(i: number, msg: string) {
-  load.querySelector("progress")!.value = i;
-  load.querySelector("div")!.textContent = msg;
+function setProgress(pct: number, msg: string) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  load.querySelector("progress")!.value = clamped;
+  load.querySelector("div")!.textContent = `${msg} · ${clamped}%`;
+}
+async function stage(pct: number, msg: string) {
+  setProgress(pct, msg);
   await frame();
 }
+// Initial website loading: keep #boot visible until menu background, fonts, and UI are ready.
+(async () => {
+  const boot = document.getElementById("boot");
+  if (!boot) return;
+  const bar = boot.querySelector("progress");
+  const status = boot.querySelector("div");
+  const setBoot = (pct: number, msg: string) => {
+    if (bar) bar.value = pct;
+    if (status) status.textContent = `${msg} · ${pct}%`;
+  };
+  const preloadImage = (src: string) =>
+    new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve();
+      img.onerror = () => resolve();
+      img.src = src;
+    });
+  try {
+    setBoot(35, "Loading menu assets");
+    await preloadImage("./assets/menu.png");
+    setBoot(75, "Loading typography");
+    await document.fonts.ready;
+    setBoot(100, "Ready");
+  } catch {
+    setBoot(100, "Ready");
+  }
+  await frame();
+  boot.classList.add("done");
+  setTimeout(() => boot.remove(), 450);
+})();
 async function start() {
   if (busy || playing) return;
   busy = true;
@@ -435,7 +491,7 @@ async function start() {
     if (!game) {
       menu.inert = true;
       load.hidden = false;
-      await stage(0, "Initializing physics");
+      await stage(5, "Initializing physics");
 
       await R.init();
       const canvas = document.createElement("canvas");
@@ -444,7 +500,7 @@ async function start() {
       renderer = new T.WebGLRenderer({ canvas, antialias: true });
       document.body.prepend(canvas);
       input(canvas);
-      await stage(1, "Loading forest and ground textures");
+      await stage(20, "Loading forest and ground textures");
       const loader = new T.TextureLoader();
       const [earth, plants] = await Promise.all(
         ["earth", "plants"].map((name) =>
@@ -452,18 +508,20 @@ async function start() {
         ),
       );
       await document.fonts.ready;
-      await stage(2, "Generating the mountain trails");
+      await stage(35, "Generating the mountain trails");
       d = new Drive();
-      await stage(3, "Building the forest and vehicle");
+      await stage(50, "Building the forest and vehicle");
       game = view(renderer, d, earth, plants, signal);
       map = navigation(hud, game.base, d, toggleMap, signal, notify);
-      game.quality(prefs.quality);
-      game.state.weather = prefs.weather;
+      game.quality(prefs.quality === 0 ? autoQuality : prefs.quality - 1);
+      syncWeather();
       game.state.day = prefs.day;
-      await stage(4, "Preparing shaders");
+      await stage(55, "Preparing shaders");
       await game.prepare((done, total) => {
-        load.querySelector("div")!.textContent =
-          `Preparing essential resources ${done}/${total}`;
+        setProgress(
+          55 + Math.round((done / Math.max(1, total)) * 30),
+          "Preparing shaders",
+        );
       });
       for (let i = 0; i < 100; i++) d.tick(keys);
       // Compile the cockpit and initialize the mirror target behind the loading screen.
@@ -472,7 +530,7 @@ async function start() {
       game.state.mode = 0;
       game.state.snap = true;
       game.render(0.016, 1);
-      await stage(5, "Finishing cockpit and rendering checks");
+      await stage(92, "Finishing cockpit and rendering checks");
       const begin = performance.now();
       for (let i = 0; i < 3; i++) {
         game.render(0.016, 1);
@@ -483,11 +541,11 @@ async function start() {
         (renderer.capabilities.maxTextureSize < 8192 ||
           performance.now() - begin > 115)
       ) {
-        prefs.quality = defaults.quality = 0;
+        autoQuality = 0;
         game.quality(0);
       }
       save();
-      await stage(6, "Ready to drive");
+      await stage(100, "Ready to drive");
     } else if (!paused) {
       recover(true);
       game.state.mode = 0;
@@ -522,6 +580,25 @@ function loop(now: number) {
   const raw = Math.max(0, (now - last) * 0.001),
     delta = Math.min(raw, 0.15);
   last = now;
+  syncWeather(delta);
+  if (prefs.quality === 0 && raw < 0.25) {
+    autoBudgetTime += raw;
+    autoBudgetFrames++;
+    autoCooldown = Math.max(0, autoCooldown - raw);
+    if (autoBudgetTime >= 2.0 && autoCooldown <= 0) {
+      const avgFps = autoBudgetFrames / autoBudgetTime;
+      if (avgFps < 38 && autoQuality > 0) {
+        autoQuality--;
+        game.quality(autoQuality);
+        autoCooldown = 8;
+      } else if (avgFps > 57 && autoQuality < 2) {
+        autoQuality++;
+        game.quality(autoQuality);
+        autoCooldown = 10;
+      }
+      autoBudgetTime = autoBudgetFrames = 0;
+    }
+  }
   game.frameBudget(raw);
   acc += delta;
   while (acc >= dt) {

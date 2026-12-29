@@ -114,14 +114,18 @@ button {
 }
 #items button {
   justify-content: flex-start;
-  gap: 1.28vw;
-  padding: 0 1.8vw;
+  white-space: nowrap;
+  font-size: clamp(16px, 1.45vw, 30px);
+  letter-spacing: 0.045em;
+  gap: clamp(10px, 1vw, 18px);
+  padding: 0 clamp(18px, 1.5vw, 28px);
   height: clamp(42px, 7.25vh, 90px);
   clip-path: polygon(3.3% 0, 100% 0, 96.7% 100%, 0 100%);
   background: linear-gradient(95deg, #252a28eb, #141a18b8);
   border-block: 1px solid #ffffff26;
 }
 #items button svg {
+  flex-shrink: 0;
   width: 1em;
   height: 1em;
   stroke-width: 2;

@@ -32,8 +32,8 @@ export function view(
   const atlas = relief(d.heights);
   const land = landscape(scene, d, earth, plants, atlas.terrain, stream);
   const base = atlas.finish();
-  const sun = new T.DirectionalLight(0xffe2b2, 2.5),
-    skyLight = new T.HemisphereLight(0xeaf6ff, 0xb29c77, 1.53);
+  const sun = new T.DirectionalLight(0xffe2b2, 2.8),
+    skyLight = new T.HemisphereLight(0xeaf6ff, 0xb29c77, 1.35);
   scene.add(sun, sun.target, skyLight);
   sun.castShadow = true;
   sun.shadow.normalBias = 0.038;
@@ -41,7 +41,7 @@ export function view(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.03;
+  renderer.toneMappingExposure = 1.08;
   const env = document.createElement("canvas");
   env.width = 512;
   env.height = 256;
@@ -186,8 +186,7 @@ export function view(
     index = 0;
   let resolution = 1,
     budgetTime = 0,
-    budgetFrames = 0,
-    shadowTime = 0;
+    budgetFrames = 0;
   function resize() {
     renderer.setPixelRatio(
       Math.min(
@@ -258,9 +257,8 @@ export function view(
     sunTone = new T.Color();
   function render(dt: number, alpha: number) {
     time += dt;
-    if (time >= shadowTime || state.snap) {
+    if (state.quality > 0) {
       renderer.shadowMap.needsUpdate = true;
-      shadowTime = time + 1 / (state.quality === 1 ? 20 : 40);
     }
     update(d, alpha);
     const p = car.position,

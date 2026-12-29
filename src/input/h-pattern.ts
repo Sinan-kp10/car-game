@@ -65,8 +65,12 @@ export class HPattern {
     }
     if (inNeutral) {
       this.targetX = clamp(this.targetX + cdx / COL_PX, -1, 1);
-      if (Math.abs(cdy) > Math.abs(cdx) * 0.55 || Math.abs(this.targetY) > 0.08) {
-        const lane = Math.round(this.targetX);
+      const lane = Math.round(this.targetX);
+      const nearLane = Math.abs(this.targetX - lane) <= 0.25;
+      if (
+        (nearLane && Math.abs(cdy) > Math.abs(cdx) * 0.65) ||
+        Math.abs(cdy) > Math.abs(cdx) * 1.15
+      ) {
         let nextY = clamp(this.targetY + cdy / THROW_PX, -1, 1);
         if (lane === 1 && nextY > 0.35 && !reverseAllowed) nextY = 0.35;
         if (Math.abs(nextY) > NEUTRAL_Y) this.targetX = lane;
@@ -81,7 +85,7 @@ export class HPattern {
     if (this.targetY * nextY <= 0) {
       this.targetY = 0;
       this.fallback = 0;
-      this.resetResistance();
+      this.reverseEffort = 0;
       return;
     }
     if (lane === 1 && nextY > 0.55) {
