@@ -1,8 +1,10 @@
-import { surfaceNoise, materialDetail } from "../rendering/surfaces";
+import { structures } from "./structures.ts";
+import type { Anchor } from "../vehicle/winch.ts";
+import { surfaceNoise, materialDetail } from "../rendering/surfaces.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { ground, random, roads, mudBedAt, technicalBridges } from "./map.ts";
-import { nearest, highlandTrail } from "./network.ts";
+import { ground, random, roads, mudBedAt, technicalBridges, route, mudBeds, pools } from "./map.ts";
+import { nearest, highlandTrail, trails, park } from "./network.ts";
 import type { Drive } from "../vehicle/drive";
 
 export const rockMaps: Record<string, T.Texture> = {};
@@ -710,6 +712,44 @@ export function rockSystem(
   const { geos, hullVerts } = geosData;
   const mat = createRockMaterial(wetUniform);
   const { physical, scatter } = generateRockSpecs();
+  // Fill only gaps in recovery coverage, using the same embedded boulder
+  // geometry, instancing and collider stream as the existing rock gardens.
+  const nearby: Anchor[] = [], candidate = new T.Vector3();
+  const recoveryRandom = random(7182);
+  let added = 0;
+  function recoveryRock(x: number, z: number) {
+    if (added >= 240 || Math.abs(x)>410 || z < -1240 || z>410 || park(x,z,0)) return;
+    const y=ground(x,z), path=route(x,z,z < -448);
+    if (path.dist<path.width+1.4 || y<.3 || pools.some(p=>Math.hypot(x-p[0],z-p[1])<4)) return;
+    if (Math.abs(ground(x+1,z)-ground(x-1,z))>1.2 || Math.abs(ground(x,z+1)-ground(x,z-1))>1.2) return;
+    candidate.set(x,y+.55,z);
+    if(d.winches.nearby(candidate,6,nearby).length || physical.some(r=>r.sx>=1.1 && (r.x-x)**2+(r.z-z)**2<36)) return;
+    if(structures.some(b=>b.solid && Math.abs(b.x-x)<Math.max(b.w,b.l)*.5+1.5 && Math.abs(b.z-z)<Math.max(b.w,b.l)*.5+1.5)) return;
+    physical.push({kind:0,x,y:y-.24,z,sx:1.4,sy:1.1,sz:1.35,ry:recoveryRandom()*Math.PI*2,solid:true});
+    added++;
+  }
+  for(const trail of [...trails.filter(t=>t.name.startsWith("Highland")), ...trails.filter(t=>!t.name.startsWith("Highland"))]) {
+    if(trail.type==='asphalt')continue;
+    let spacing=18;
+    for(let i=1;i<trail.points.length;i++) {
+      const a=trail.points[i-1],b=trail.points[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+      spacing+=len;
+      if(spacing<18 || len<.1)continue;
+      spacing=0;
+      for(const side of [-1,1]) {
+        const offset=side*(trail.width+2.2);
+        recoveryRock(b.x-dz/len*offset,b.z+dx/len*offset);
+      }
+    }
+  }
+  for(const bed of mudBeds) {
+    const across=bed.w>bed.l,length=across?bed.w:bed.l,width=across?bed.l:bed.w;
+    for(let along=-length*.5;along<=length*.5;along+=14)
+      for(const side of [-1,1]) recoveryRock(bed.x+(across?along:side*(width*.5+1.8)),bed.z+(across?side*(width*.5+1.8):along));
+  }
+  const stable = new Set(physical.filter(r => Math.max(r.sx,r.sz)>=1.1 && r.sy>=.4));
+  for(const geometry of geos) if(!geometry.boundingBox) geometry.computeBoundingBox();
+  const anchorPoint = new T.Vector3();
 
   const meshes: T.InstancedMesh[] = [];
   const dummy = new T.Object3D();
@@ -732,6 +772,11 @@ export function rockSystem(
       dummy.scale.set(r.sx, r.sy, r.sz);
       dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix);
+      if(stable.has(r)) {
+        anchorPoint.set(0,geos[k].boundingBox!.max.y*.75,0).applyMatrix4(dummy.matrix);
+        const anchor=d.winches.register("Stable boulder",anchorPoint.x,anchorPoint.y,anchorPoint.z,Math.min(r.sx,r.sz)*.65);
+        anchor.visuals.push({object:im,instance:i});
+      }
       const shade = 0.72 + rng() * 0.34;
       const warm = 0.94 + rng() * 0.1;
       color.setRGB(shade * warm, shade * 0.96, shade * 0.89);

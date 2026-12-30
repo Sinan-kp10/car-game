@@ -57,6 +57,10 @@ export function populate(
       : R.ColliderDesc.cuboid(w / 2, h / 2, l / 2);
     sites.get(id)!.items.push(shape.setTranslation(x, y, z).setRotation(rot));
   }
+  for (const block of structures) {
+    if (block.solid && block.log && block.w >= .4 && block.l >= 3 && block.y <= ground(block.x,block.z)+.4)
+      d.winches.register("Embedded log", block.x, block.y+block.w*.3, block.z, block.w*.6);
+  }
   chunks.push(...sites.values());
   for (const s of [-1, 1])
     d.world.createCollider(
@@ -65,6 +69,7 @@ export function populate(
   for (const z of [298, 178, -124, 65]) {
     const x = roads(z)[0] - 5,
       y = ground(x, z);
+    d.winches.register("Embedded log", x, y + .4, z, .36);
     d.world.createCollider(
       R.ColliderDesc.cuboid(0.29, 0.31, 3).setTranslation(x, y + 0.19, z),
     );
@@ -141,7 +146,7 @@ export function populate(
                 1,
                 angle + (a * Math.PI) / 3,
               );
-            if (!clearApproach && h >= 12) d.winches.register("Tree", x, y + 0.8, z, h * 0.017);
+            if (!clearApproach && h >= 10) d.winches.register("Tree", x, y + 0.8, z, h * 0.017);
             if (!clearApproach)
               items.push(
                 R.ColliderDesc.cylinder(h * 0.32, h * 0.017).setTranslation(
@@ -164,7 +169,7 @@ export function populate(
                 ? 0.11 + seed() * 0.45
                 : 0.3 + seed() ** 3 * 3;
             put(4, x, y - h * (north ? 0.34 : 0.18), z, h * 1.24, h * 0.88, h, angle);
-            if (h >= 1.5 && !clearApproach) d.winches.register("Stable rock", x, y + h * 0.55, z, h * 0.7);
+            if (h >= 1.2 && !clearApproach) d.winches.register("Stable rock", x, y + h * 0.55, z, h * 0.7);
             if (h > 0.17 && !clearApproach) {
               const rq = new T.Quaternion().setFromAxisAngle(
                 new T.Vector3(0, 1, 0),

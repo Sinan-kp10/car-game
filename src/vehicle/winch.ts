@@ -1,18 +1,74 @@
 import R from "@dimforge/rapier3d-compat";
-import { Vector3, Quaternion } from "three";
-export type Anchor = { name: string; point: Vector3; radius: number };
-export const winchRange = 30,
+import { Vector3, Quaternion, type Mesh } from "three";
+export type AnchorVisual = { object: Mesh; instance: number };
+export type Anchor = {
+  name: string;
+  point: Vector3;
+  radius: number;
+  visuals: AnchorVisual[];
+};
+export const winchRange = 10,
   winchCapacity = 42000;
 export class Winches {
   anchors: Anchor[] = [];
-  cables = [-1, 1].map((sign) => ({
-    mount: new Vector3(0, 0.03, sign * 2.36),
-    anchor: null as Anchor | null,
-    length: 0,
-    tension: 0,
-    mode: 0,
-    status: "Detached",
-  }));
+  private cells = new Map<string, Anchor[]>();
+  private registered = new Set<Anchor>();
+  private cell(x: number, z: number) {
+    return `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
+  }
+  nearby(point: Vector3, radius: number, out: Anchor[]) {
+    out.length = 0;
+    for (
+      let x = Math.floor((point.x - radius) / 16);
+      x <= Math.floor((point.x + radius) / 16);
+      x++
+    )
+      for (
+        let z = Math.floor((point.z - radius) / 16);
+        z <= Math.floor((point.z + radius) / 16);
+        z++
+      )
+        for (const anchor of this.cells.get(`${x},${z}`) ?? [])
+          if (anchor.point.distanceToSquared(point) <= radius * radius)
+            out.push(anchor);
+    return out;
+  }
+  bindVisual(x: number, z: number, object: Mesh, instance: number) {
+    for (const anchor of this.cells.get(this.cell(x, z)) ?? [])
+      if (
+        Math.abs(anchor.point.x - x) < 0.01 &&
+        Math.abs(anchor.point.z - z) < 0.01
+      )
+        anchor.visuals.push({ object, instance });
+  }
+  get active() {
+    return this.cables.findIndex((c) => c.anchor !== null);
+  }
+  operate(pull: boolean, pay: boolean) {
+    const active = this.active;
+    if (active >= 0)
+      this.cables[active].mode = pull === pay ? 0 : pull ? -1 : 1;
+  }
+  // Aligned with Wrangler front bumper (blk_mat_1: z=-2.622, y=-0.34..-0.05)
+  // and rear bumper below spare tire (material_57: z=+2.716, y=-0.34..-0.22).
+  cables = [
+    {
+      mount: new Vector3(0, -0.18, -2.63),
+      anchor: null as Anchor | null,
+      length: 0,
+      tension: 0,
+      mode: 0,
+      status: "Detached",
+    },
+    {
+      mount: new Vector3(0, -0.25, 2.725),
+      anchor: null as Anchor | null,
+      length: 0,
+      tension: 0,
+      mode: 0,
+      status: "Detached",
+    },
+  ];
   private point = new Vector3();
   private direction = new Vector3();
   private velocity = new Vector3();
@@ -28,7 +84,16 @@ export class Winches {
     this.world = world;
   }
   register(name: string, x: number, y: number, z: number, radius = 0.3) {
-    const anchor = { name, point: new Vector3(x, y, z), radius };
+    const anchor: Anchor = {
+      name,
+      point: new Vector3(x, y, z),
+      radius,
+      visuals: [],
+    };
+    const key = this.cell(x, z);
+    if (!this.cells.has(key)) this.cells.set(key, []);
+    this.cells.get(key)!.push(anchor);
+    this.registered.add(anchor);
     this.anchors.push(anchor);
     return anchor;
   }
@@ -59,7 +124,11 @@ export class Winches {
     );
   }
   attach(index: number, anchor: Anchor) {
-    if (!this.anchors.includes(anchor) || !this.valid(index, anchor))
+    if (
+      this.active >= 0 ||
+      !this.registered.has(anchor) ||
+      !this.valid(index, anchor)
+    )
       return false;
     const c = this.cables[index];
     c.anchor = anchor;

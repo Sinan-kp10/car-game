@@ -651,6 +651,7 @@ export function landscape(
         );
         list.forEach((m, j) => {
           o.setMatrixAt(j, m);
+          if (i === 0 || i === 4) d.winches.bindVisual(m.elements[12], m.elements[14], o, j);
           const v = 0.38 + seed() * 0.46;
           o.setColorAt(j, new T.Color(v * 0.89, v, v * 0.95));
         });
@@ -662,6 +663,11 @@ export function landscape(
     });
   });
 
+  let siteIndex = 0;
+  for (const list of batchesBySite.values()) {
+    const mesh = sites[siteIndex++];
+    list.forEach((b,i) => d.winches.bindVisual(b.x,b.z,mesh,i));
+  }
   const bark = new T.CylinderGeometry(0.27, 0.36, 6, 18, 8);
   for (let i = 0; i < bark.attributes.position.count; i++) {
     const uv = bark.attributes.uv;
@@ -676,6 +682,7 @@ export function landscape(
     log.position.set(x, ground(x, z) + 0.19, z);
     log.updateMatrix();
     logs.setMatrixAt(i, log.matrix);
+    d.winches.bindVisual(x,z,logs,i);
   });
   scene.add(logs);
   const waterFinish = waterSurface(earth);

@@ -32,7 +32,27 @@ export function view(
     camera = new T.PerspectiveCamera(57, 1, 0.08, 5200),
     { car, update, finish, driver, configure } = suv(vehicleModel);
   scene.add(car);
-  const winches = winchView(scene, car, d, document.getElementById("hud")!, onWinchCursor);
+  let winchCameraMode: number | undefined;
+  function winchCursor() {
+    if (winches.open && state.mode === 1) {
+      winchCameraMode = state.mode; state.mode = 0; state.snap = true;
+    } else if (!winches.open && winchCameraMode !== undefined) {
+      state.mode = winchCameraMode; winchCameraMode = undefined; state.snap = true;
+    }
+    onWinchCursor();
+  }
+  let mudSurfaceAt: ((x: number, z: number) => number | undefined) | undefined;
+  const winches = winchView(
+    scene,
+    car,
+    d,
+    document.getElementById("hud")!,
+    winchCursor,
+    camera,
+    renderer.domElement,
+    signal,
+    (x, z) => mudSurfaceAt?.(x, z),
+  );
   configure(d);
   const cabinFill = new T.PointLight(0xdce9ff, 0, 2.4, 2);
   cabinFill.position.set(-0.38, 0.98, -0.36);
@@ -69,6 +89,7 @@ export function view(
     forestRockMat,
   );
   const mud = mudSystem(scene);
+  mudSurfaceAt = mud.surfaceAt;
   d.rutAt = mud.rutAt;
   const rocks = rockSystem(scene, d, rockWet, rockGeos);
   const origSyncObstacles = d.syncObstacles;
@@ -367,7 +388,6 @@ export function view(
       lastShadowPosition.copy(d.position);
     }
     update(d, alpha);
-    winches.update(dt);
     const p = car.position,
       q = state.quality,
       w = state.weather;
@@ -607,6 +627,7 @@ export function view(
     lastSpeed = d.speed;
     state.snap = false;
     camera.updateMatrixWorld();
+    winches.update(dt);
     particles.update(dt, d, q, night, camera);
     land.water.reflect(renderer, scene, camera, q, time);
     post.render(scene, camera, q, fog, warm);

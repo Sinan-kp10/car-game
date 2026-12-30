@@ -1,4 +1,4 @@
-import { surfaceNoise, materialDetail } from "../rendering/surfaces";
+import { surfaceNoise, materialDetail } from "../rendering/surfaces.ts";
 import * as T from "three";
 import type { Drive } from "../vehicle/drive";
 import { mudBeds, mudMaskAt, surfaceGround, clamp } from "./map.ts";
@@ -160,12 +160,12 @@ export function mudSystem(scene: T.Scene) {
             "#include <color_fragment>",
             `#include <color_fragment>
             vec2 mUV = vMudWorld.xz * 0.42;
-            float patch=surfaceNoise(vMudWorld.xz*.19);
-            vec3 alb = mix(texture2D(mudAlbedo, mUV).rgb,texture2D(mudAlbedo,mat2(.8,-.6,.6,.8)*mUV*.43+7.3).rgb,patch*.3);
+            float mudPatch=surfaceNoise(vMudWorld.xz*.19);
+            vec3 alb = mix(texture2D(mudAlbedo, mUV).rgb,texture2D(mudAlbedo,mat2(.8,-.6,.6,.8)*mUV*.43+7.3).rgb,mudPatch*.3);
             float ao = texture2D(mudAO, mUV).r;
             float dC = texture2D(mudDeform, vMudDeformUv).r;
             float rutDepth = clamp((${(NEUTRAL / 255).toFixed(4)} - dC) * 2.4, 0.0, 1.0);
-            float macro = 0.88 + 0.16 * patch;
+            float macro = 0.88 + 0.16 * mudPatch;
             vec3 soilTint = mix(vec3(0.76, 0.54, 0.36), vec3(0.40, 0.26, 0.17), rutDepth);
             diffuseColor.rgb = alb * soilTint * mix(0.70, 1.0, ao) * macro;
             diffuseColor.rgb *= mix(1.0, 0.76, mudWet * 0.6);
@@ -178,7 +178,7 @@ export function mudSystem(scene: T.Scene) {
             float rMap = texture2D(mudRough, vMudWorld.xz * 0.42).g;
             float dR = texture2D(mudDeform, vMudDeformUv).r;
             float rRut = clamp((${(NEUTRAL / 255).toFixed(4)} - dR) * 2.4, 0.0, 1.0);
-            roughnessFactor = mix(clamp(rMap, 0.52, 0.88), mix(.28,.4,patch), clamp(rRut * 0.72 + mudWet * 0.35, 0.0, 0.9));`,
+            roughnessFactor = mix(clamp(rMap, 0.52, 0.88), mix(.28,.4,mudPatch), clamp(rRut * 0.72 + mudWet * 0.35, 0.0, 0.9));`,
           )
           .replace(
             "#include <normal_fragment_maps>",
@@ -308,8 +308,43 @@ export function mudSystem(scene: T.Scene) {
     return 0;
   }
 
+  function surfaceAt(wx: number, wz: number): number | undefined {
+    for (const b of beds) {
+      const halfW = b.def.w * 0.5,
+        halfL = b.def.l * 0.5;
+      const lx = wx - b.def.x,
+        lz = wz - b.def.z;
+      if (Math.abs(lx) > halfW || Math.abs(lz) > halfL) continue;
+      const edge = mudMaskAt(wx, wz, b.def);
+      if (edge <= 0) continue;
+      const fx = clamp(((lx + halfW) / b.def.w) * (b.nx - 1), 0, b.nx - 1);
+      const fz = clamp(((lz + halfL) / b.def.l) * (b.nz - 1), 0, b.nz - 1);
+      const x0 = Math.floor(fx),
+        z0 = Math.floor(fz);
+      const x1 = Math.min(b.nx - 1, x0 + 1),
+        z1 = Math.min(b.nz - 1, z0 + 1);
+      const tx = fx - x0,
+        tz = fz - z0;
+      const val =
+        (b.data[z0 * b.nx + x0] * (1 - tx) +
+          b.data[z0 * b.nx + x1] * tx) *
+          (1 - tz) +
+        (b.data[z1 * b.nx + x0] * (1 - tx) +
+          b.data[z1 * b.nx + x1] * tx) *
+          tz;
+      const depthScale = Math.max(0.65, b.def.depth * 1.45);
+      // Match displaced mud height (trenches & berms) + half of max micro noise.
+      return (
+        surfaceGround(wx, wz) +
+        (0.015 + ((val - NEUTRAL) / 255) * depthScale + 0.025) * edge
+      );
+    }
+    return undefined;
+  }
+
   return {
     rutAt,
+    surfaceAt,
     update(d: Drive, dt: number, wet: number) {
       wetUniform.value = wet;
       mudClock += dt;

@@ -88,7 +88,7 @@ function input(canvas: HTMLCanvasElement) {
     (e) => {
       if (
         !playing ||
-        game?.winches.open ||
+        (game?.winches.open && e.button === 0) ||
         d.selecting ||
         ![0, 2].includes(e.button) ||
         pointer !== undefined
@@ -98,6 +98,7 @@ function input(canvas: HTMLCanvasElement) {
       canvas.focus({ preventScroll: true });
       const canLock =
         !document.pointerLockElement &&
+        !game?.winches.open &&
         modal.hidden &&
         !map?.open &&
         document.getElementById("driving-controls-panel")?.hidden !== false;
@@ -295,6 +296,8 @@ function syncHeld(code: string) {
   const held = keyboardKeys.has(code);
   if (held) keys.add(code);
   else keys.delete(code);
+  if (code === bind.winchPull || code === bind.winchPay)
+    d?.winches.operate(playing && keys.has(bind.winchPull) && !game?.winches.open, playing && keys.has(bind.winchPay) && !game?.winches.open);
   if (code === bind.horn)
     audio?.setHorn(held, prefs.engine * 0.01, !!game?.state.mode);
 }
@@ -721,6 +724,7 @@ function loop(now: number) {
     }
   }
   game.frameBudget(raw);
+  d.winches.operate(keys.has(bind.winchPull) && !game.winches.open, keys.has(bind.winchPay) && !game.winches.open);
   acc += delta;
   while (acc >= dt) {
     d.tick(keys);
@@ -779,7 +783,7 @@ function activate(k: string) {
   if (!playing) return;
   switch (k) {
     case bind.winches:
-      if (d.selecting) break;
+      if (d.selecting && d.winches.active < 0) break;
       endDrag();
       game.winches.toggle();
       break;
@@ -820,7 +824,7 @@ function activate(k: string) {
       }
       break;
     case bind.camera:
-      if (d.selecting) break;
+      if (d.selecting || game.winches.open) break;
       game.state.mode = (game.state.mode + 1) % 2;
       if (audio?.hornHeld)
         audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
