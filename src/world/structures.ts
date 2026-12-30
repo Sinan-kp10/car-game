@@ -1,5 +1,5 @@
 import { Quaternion, Euler } from "three";
-import { bridges, trails, highlandSummit } from "./network.ts";
+import { bridges, trailBridges, trails, highlandSummit } from "./network.ts";
 import { ground, roads, technicalBridges } from "./map.ts";
 type Finish = "wood" | "iron" | "amber" | "cement" | "brick" | "stone";
 type Piece = {
@@ -437,6 +437,170 @@ for (const [cx, cz, axis, logs] of logCrossings) {
     const centerY = ly + dia * 0.12;
     const ry = (axis === "x" ? Math.PI / 2 : 0) + skew;
     part("wood", lx, centerY, lz, dia, dia, 5.8, true, 0, ry, Math.PI / 2, true);
+  }
+}
+
+// Rustic rail-less wooden plank & log bridges across expanded river crossings.
+// Uses exact YXZ (yaw then pitch) rotation, flush entry/exit ramps, and grounded pilings.
+const logAlongZ = new Quaternion().setFromEuler(new Euler(Math.PI / 2, 0, 0));
+const logAlongX = new Quaternion().setFromEuler(new Euler(0, 0, Math.PI / 2));
+const identityQ = new Quaternion();
+function pushPiece(
+  finish: Finish,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  l: number,
+  rot: Quaternion,
+  solid = true,
+  log = false,
+) {
+  structures.push({ finish, x, y, z, w, h, l, rot: rot.clone(), solid, log });
+}
+for (const tb of trailBridges) {
+  const dx = tb.bx - tb.ax,
+    dz = tb.bz - tb.az;
+  const span = Math.hypot(dx, dz);
+  const ux = dx / span,
+    uz = dz / span;
+  const rx = uz,
+    rz = -ux;
+  let ay = ground(tb.ax, tb.az),
+    by = ground(tb.bx, tb.bz);
+  // Guarantee zero terrain clipping anywhere beneath the bridge deck across its full width & span.
+  let maxPoke = 0;
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const deckY = ay + (by - ay) * t;
+    for (const s of [-0.48, -0.24, 0, 0.24, 0.48]) {
+      const gx = tb.ax + dx * t + rx * s * tb.width;
+      const gz = tb.az + dz * t + rz * s * tb.width;
+      const poke = ground(gx, gz) - deckY;
+      if (poke > maxPoke) maxPoke = poke;
+    }
+  }
+  const deckLift = maxPoke + 0.14;
+  ay += deckLift;
+  by += deckLift;
+  const dy = by - ay;
+  const midX = (tb.ax + tb.bx) * 0.5,
+    midZ = (tb.az + tb.bz) * 0.5,
+    midY = (ay + by) * 0.5;
+  const yaw = Math.atan2(dx, dz);
+  const pitch = Math.atan2(dy, span);
+  const deckLen = Math.hypot(span, dy);
+  const deckThick = 0.28;
+  const deckRot = new Quaternion().setFromEuler(new Euler(-pitch, yaw, 0, "YXZ"));
+  const yawRot = new Quaternion().setFromEuler(new Euler(0, yaw, 0));
+  const stringerRot = deckRot.clone().multiply(logAlongZ);
+  const capRot = yawRot.clone().multiply(logAlongX);
+
+  // Continuous solid deck collider with top surface flush with both dirt banks
+  pushPiece(
+    "wood",
+    midX,
+    midY - deckThick * 0.5,
+    midZ,
+    tb.width,
+    deckThick,
+    deckLen,
+    deckRot,
+    true,
+    false,
+  );
+  // Terrain-matched approach/exit ramps flush with the dirt roadbed on both banks
+  const rampLen = 4.2;
+  for (const side of [-1, 1]) {
+    const endX = side < 0 ? tb.ax : tb.bx;
+    const endZ = side < 0 ? tb.az : tb.bz;
+    const endY = side < 0 ? ay : by;
+    const outX = endX + side * ux * rampLen;
+    const outZ = endZ + side * uz * rampLen;
+    const outY = ground(outX, outZ) - 0.04;
+    const rdy = side < 0 ? endY - outY : outY - endY;
+    const rampPitch = Math.atan2(rdy, rampLen);
+    const rampRot = new Quaternion().setFromEuler(
+      new Euler(-rampPitch, yaw, 0, "YXZ"),
+    );
+    pushPiece(
+      "wood",
+      (endX + outX) * 0.5,
+      (endY + outY) * 0.5 - deckThick * 0.5,
+      (endZ + outZ) * 0.5,
+      tb.width,
+      deckThick,
+      Math.hypot(rampLen, rdy) + 0.15,
+      rampRot,
+      true,
+      false,
+    );
+  }
+  // Visual weathered cross-planks (non-solid so suspension glides smoothly on the deck collider)
+  const plankCount = Math.max(8, Math.round(span / 0.42));
+  for (let i = 0; i <= plankCount; i++) {
+    const t = i / plankCount;
+    const px = tb.ax + dx * t;
+    const pz = tb.az + dz * t;
+    const py = ay + dy * t + (Math.sin(i * 2.1) * 0.008 - 0.004);
+    pushPiece(
+      "wood",
+      px,
+      py - 0.036,
+      pz,
+      tb.width + 0.08,
+      0.082,
+      0.36,
+      deckRot,
+      false,
+      false,
+    );
+  }
+  // Twin heavy longitudinal support logs beneath the wheel tracks
+  for (const side of [-1, 1]) {
+    const off = side * 1.15;
+    pushPiece(
+      "wood",
+      midX + rx * off,
+      midY - deckThick - 0.14,
+      midZ + rz * off,
+      0.34,
+      0.34,
+      deckLen - 0.6,
+      stringerRot,
+      false,
+      true,
+    );
+  }
+  // Grounded vertical timber bents extending from deck underside into the riverbed
+  const bents = [0.22, 0.5, 0.78];
+  for (const t of bents) {
+    const bx = tb.ax + dx * t;
+    const bz = tb.az + dz * t;
+    const topY = ay + dy * t - deckThick - 0.28;
+    const bedY = ground(bx, bz) - 1.4;
+    if (topY - bedY > 0.6) {
+      pushPiece("wood", bx, topY, bz, 0.3, 0.3, tb.width - 0.35, capRot, false, true);
+      for (const side of [-1, 1]) {
+        const px = bx + rx * side * 1.15;
+        const pz = bz + rz * side * 1.15;
+        const pBed = ground(px, pz) - 1.4;
+        const pH = Math.max(0.8, topY - pBed);
+        pushPiece(
+          "wood",
+          px,
+          pBed + pH * 0.5,
+          pz,
+          0.32,
+          0.32,
+          pH,
+          identityQ,
+          false,
+          true,
+        );
+      }
+    }
   }
 }
 

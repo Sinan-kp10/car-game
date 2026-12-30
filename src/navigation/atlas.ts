@@ -1,4 +1,4 @@
-import { trails, bridges } from "../world/network.ts";
+import { trails, bridges, trailBridges } from "../world/network.ts";
 import {
   size as forestSize,
   n as forestN,
@@ -10,6 +10,13 @@ import {
   mudZones,
   rockZones,
 } from "../world/map";
+import {
+  waterways,
+  mirrorLake,
+  lakeNorm,
+  driveableLakes,
+  driveableLakeNorm,
+} from "../world/water-network";
 import type { Matrix4 } from "three";
 export const size = 2688;
 const n = 1024;
@@ -141,11 +148,90 @@ export function relief(heights: Float32Array) {
     for (let x = -445; x <= 445; x++) c.lineTo(x, stream(x));
     line("#224c51", 6);
     line("#5cafba", 4);
+    // Paint expanded interconnected rivers, streams, and Mirror Lake on the atlas & minimap.
+    for (const w of waterways) {
+      const avgW =
+        w.nodes.reduce((sum, nd) => sum + nd[2], 0) / w.nodes.length;
+      c.beginPath();
+      for (let i = 0; i < w.nodes.length; i++) {
+        const [wx, wz] = w.nodes[i];
+        if (i === 0) c.moveTo(wx, wz);
+        else c.lineTo(wx, wz);
+      }
+      line("#224c51", avgW * 2 + 2.5);
+      line("#5cafba", avgW * 2);
+    }
+    c.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      let r = 1;
+      for (let stepR = 0.7; stepR <= 1.5; stepR += 0.02) {
+        if (
+          lakeNorm(
+            mirrorLake.x + Math.cos(a) * mirrorLake.rx * stepR,
+            mirrorLake.z + Math.sin(a) * mirrorLake.rz * stepR,
+          ) >= 1
+        ) {
+          r = stepR;
+          break;
+        }
+      }
+      const lx = mirrorLake.x + Math.cos(a) * mirrorLake.rx * r;
+      const lz = mirrorLake.z + Math.sin(a) * mirrorLake.rz * r;
+      if (i === 0) c.moveTo(lx, lz);
+      else c.lineTo(lx, lz);
+    }
+    c.closePath();
+    c.fillStyle = "#4fa4b0";
+    c.fill();
+    line("#224c51", 2.5);
+    for (const lk of driveableLakes) {
+      c.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const a = (i / 40) * Math.PI * 2;
+        let r = 1;
+        for (let sr = 0.7; sr <= 1.5; sr += 0.02) {
+          if (
+            driveableLakeNorm(
+              lk.x + Math.cos(a) * lk.rx * sr,
+              lk.z + Math.sin(a) * lk.rz * sr,
+              lk,
+            ) >= 1
+          ) {
+            r = sr;
+            break;
+          }
+        }
+        const lx = lk.x + Math.cos(a) * lk.rx * r;
+        const lz = lk.z + Math.sin(a) * lk.rz * r;
+        if (i === 0) c.moveTo(lx, lz);
+        else c.lineTo(lx, lz);
+      }
+      c.closePath();
+      c.fillStyle = "#52abb8";
+      c.fill();
+      line("#224c51", 2);
+    }
     c.fillStyle = "#71bdc9";
     for (const [x, z] of pools) {
       c.beginPath();
       c.ellipse(x, z, 2, 2.92, 0, 0, Math.PI * 2);
       c.fill();
+    }
+    for (const tb of trailBridges) {
+      const mx = (tb.ax + tb.bx) * 0.5,
+        mz = (tb.az + tb.bz) * 0.5,
+        len = Math.hypot(tb.bx - tb.ax, tb.bz - tb.az),
+        yaw = Math.atan2(tb.bx - tb.ax, tb.bz - tb.az);
+      c.save();
+      c.translate(mx, mz);
+      c.rotate(-yaw);
+      c.fillStyle = "#4d331f";
+      c.fillRect(-tb.width * 0.5, -len * 0.5, tb.width, len);
+      c.fillStyle = "#d9b487";
+      for (let t = -len * 0.45; t < len * 0.45; t += 1.6)
+        c.fillRect(-tb.width * 0.42, t, tb.width * 0.84, 0.9);
+      c.restore();
     }
     for (const { x } of bridges) {
       c.save();
@@ -186,6 +272,14 @@ export function relief(heights: Float32Array) {
     for (const [wx, wz, label] of [
       [-105, 0, "RIVER CROSSING"],
       [266, 260, "WATER TEST"],
+      [152, 72, "MIRROR LAKE"],
+      [-136, -64, "PINE CREEK"],
+      [134, -58, "ALDER RIVER"],
+      [-42, -155, "FERNWOOD POND"],
+      [46, 141, "WILLOW LAKE"],
+      [-104, 78, "CEDAR FORK"],
+      [122, 112, "MOSS CREEK"],
+      [54, -68, "FERN BROOK"],
     ] as const) {
       m.fillStyle = "#76c9d8";
       m.fillText(label, wx, wz - 6);

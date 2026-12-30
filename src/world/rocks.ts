@@ -4,7 +4,16 @@ import { surfaceNoise, materialDetail } from "../rendering/surfaces.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { ground, random, roads, mudBedAt, technicalBridges, route, mudBeds, pools } from "./map.ts";
-import { nearest, highlandTrail, trails, park } from "./network.ts";
+import { nearest, highlandTrail, trails, park, bridges, trailBridges } from "./network.ts";
+import {
+  WATER_Y,
+  waterways,
+  mirrorLake,
+  lakeNorm,
+  driveableLakes,
+  driveableLakeNorm,
+  mainStreamZ,
+} from "./water-network.ts";
 import type { Drive } from "../vehicle/drive";
 
 export const rockMaps: Record<string, T.Texture> = {};
@@ -206,16 +215,32 @@ export function createRockMaterial(wetUniform: { value: number }) {
            vec3 soilBase = vec3(0.28, 0.22, 0.17);
            float dirtBlend = 1.0 - smoothstep(0.08, 0.48, vRockH);
            float mossPatch = smoothstep(0.58, 0.92, vRockWN.y) * smoothstep(0.25, 0.78, sin(vRockWorld.x * 0.85 + vRockWorld.z * 1.15));
+           // Natural damp waterline darkening on submerged & shoreline river/lake rocks (works in sunny weather too).
+           float wlMain = 1.0 - smoothstep(-0.04, 0.34, vRockWorld.y - 0.084);
+           float dFern = length((vRockWorld.xz - vec2(-42.0, -155.0)) / vec2(22.5, 16.5));
+           float wlFern = (1.0 - smoothstep(0.92, 1.18, dFern)) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 33.85));
+           float dWill = length((vRockWorld.xz - vec2(46.0, 141.0)) / vec2(18.5, 14.5));
+           float wlWill = (1.0 - smoothstep(0.92, 1.18, dWill)) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 16.72));
+           float subWet = clamp(max(wlMain, max(wlFern, wlWill)), 0.0, 1.0);
+           float combinedWet = max(rockWet, subWet);
            vec3 col = diffuseColor.rgb * stoneTone * macro * strata;
            col = mix(col, col * 0.76 + soilBase * 0.34, dirtBlend * 0.78);
            col = mix(col, vec3(0.20, 0.26, 0.15), mossPatch * 0.28);
-           diffuseColor.rgb = mix(col, col * 0.72, rockWet * 0.85);`,
+           diffuseColor.rgb = mix(col, col * 0.72, combinedWet * 0.78);`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
           `float roughnessFactor = roughness * texture2D(rockRough,rockUV).g;
-           float wetGloss = rockWet * smoothstep(0.2, 0.88, vRockH) * 0.56;
-           roughnessFactor = mix(clamp(roughnessFactor, 0.68, 0.98), 0.32, wetGloss);`,
+           float wlRough = clamp(max(
+             1.0 - smoothstep(-0.04, 0.34, vRockWorld.y - 0.084),
+             max(
+               (1.0 - smoothstep(0.92, 1.18, length((vRockWorld.xz - vec2(-42.0, -155.0)) / vec2(22.5, 16.5)))) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 33.85)),
+               (1.0 - smoothstep(0.92, 1.18, length((vRockWorld.xz - vec2(46.0, 141.0)) / vec2(18.5, 14.5)))) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 16.72))
+             )
+           ), 0.0, 1.0);
+           float wetGloss = max(rockWet * smoothstep(0.2, 0.88, vRockH) * 0.56, wlRough * 0.72);
+           // Keep wet submerged rock satin-matte (0.48) rather than mirror-polished plastic (0.24).
+           roughnessFactor = mix(clamp(roughnessFactor, 0.68, 0.98), 0.48, wetGloss);`,
         );
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <normal_fragment_maps>",
@@ -229,6 +254,7 @@ export function createRockMaterial(wetUniform: { value: number }) {
     );
   };
   mat.customProgramCacheKey = () => "crawl-rock-triplanar-v4";
+  mat.customProgramCacheKey = () => "triplanar-rock-v2";
   return mat;
 }
 
@@ -242,6 +268,7 @@ export function createRockMaterial(wetUniform: { value: number }) {
 export function generateRockSpecs(): {
   physical: RockSpec[];
   scatter: RockSpec[];
+  waterRocks: { x: number; z: number; r: number; flow: number }[];
 } {
   const physical: RockSpec[] = [];
   const scatter: RockSpec[] = [];
@@ -700,7 +727,125 @@ export function generateRockSpecs(): {
       );
     }
   }
-  return { physical, scatter };
+  // Natural river, stream, lake & crossing rocks (clustered boulders, submerged stones & shoreline formations).
+  // Decorative small stones use scatter (no Rapier collider); larger rocks get simplified colliders & foam markers.
+  const waterRocks: { x: number; z: number; r: number; flow: number }[] = [];
+  function clearOfBridge(rx: number, rz: number) {
+    if (onBridgeClear(rx, rz)) return true;
+    if (Math.abs(rz) < 13 && bridges.some((b) => Math.abs(rx - b.x) < b.width + 6))
+      return true;
+    for (const tb of trailBridges) {
+      const dx = tb.bx - tb.ax,
+        dz = tb.bz - tb.az;
+      const len2 = dx * dx + dz * dz;
+      const t = Math.max(0, Math.min(1, ((rx - tb.ax) * dx + (rz - tb.az) * dz) / len2));
+      if (Math.hypot(rx - (tb.ax + dx * t), rz - (tb.az + dz * t)) < tb.width * 0.7 + 4)
+        return true;
+    }
+    return false;
+  }
+  function addWaterRock(
+    rx: number,
+    rz: number,
+    scale: number,
+    emerge: boolean,
+    flow: number,
+    waterY: number,
+  ) {
+    if (clearOfBridge(rx, rz) || mudBedAt(rx, rz) || park(rx, rz, 2)) return;
+    const y = ground(rx, rz);
+    if (y > waterY + 0.95) return;
+    const pInfo = route(rx, rz, false);
+    const onRoute = pInfo.dist < pInfo.width + 1.8;
+    // Never place tall blocking boulders inside active driving routes or crossings.
+    if (onRoute && emerge) return;
+    const kind = emerge
+      ? rng() < 0.55
+        ? 0
+        : 4
+      : rng() < 0.45
+        ? 1
+        : rng() < 0.8
+          ? 3
+          : 2;
+    const sx = scale * (0.85 + rng() * 0.35);
+    const sz = scale * (0.8 + rng() * 0.4);
+    const sy = emerge
+      ? Math.max(0.45, waterY - y + 0.22 + rng() * 0.65) / 0.72
+      : (onRoute ? 0.14 + rng() * 0.14 : 0.22 + rng() * 0.26) / 0.7;
+    const sink = emerge ? 0.24 : sy * 0.38;
+    const ry = rng() * Math.PI * 2;
+    const rxTilt = (rng() - 0.5) * 0.16;
+    const rzTilt = (rng() - 0.5) * 0.16;
+    // Give all exposed boulders AND significant submerged rocks (>=0.45m, including climbable
+    // crossing stones) exact convex-hull colliders; tiny decorative pebbles stay non-collidable.
+    if (emerge || scale >= 0.45) {
+      physical.push({ kind, x: rx, y: y - sink, z: rz, sx, sy, sz, ry, rx: rxTilt, rz: rzTilt, solid: true });
+    } else {
+      scatter.push({ kind, x: rx, y: y - sink, z: rz, sx, sy, sz, ry, rx: rxTilt, rz: rzTilt, solid: false });
+    }
+    if (emerge && y < waterY + 0.15) {
+      waterRocks.push({ x: rx, z: rz, r: Math.max(sx, sz) * 0.78 + 0.65, flow });
+    }
+  }
+  // Main River clusters along bends and shorelines (keeping crossings & bridges clear)
+  for (let rx = -370; rx <= 370; rx += 9) {
+    if (Math.sin(rx * 0.065) < -0.25 && rng() < 0.65) continue;
+    const count = 2 + Math.floor(rng() * 4);
+    for (let k = 0; k < count; k++) {
+      const x = rx + (rng() - 0.5) * 11;
+      const z = mainStreamZ(x) + (rng() - 0.5) * 14;
+      const shore = Math.abs(z - mainStreamZ(x)) > 4.2;
+      const emerge = rng() < (shore ? 0.5 : 0.24);
+      addWaterRock(x, z, emerge ? 0.65 + rng() * 1.15 : 0.35 + rng() * 0.65, emerge, 1.0, WATER_Y);
+    }
+  }
+  // Expanded tributary rivers & streams (flowing water foam & turbulence around exposed boulders)
+  for (const w of waterways) {
+    for (const s of w.segs) {
+      const steps = Math.max(2, Math.floor(s.len / 7.5));
+      for (let i = 0; i <= steps; i++) {
+        if (Math.sin(i * 1.7 + s.phase) < -0.35 && rng() < 0.6) continue;
+        const t = i / steps;
+        const cx = s.ax + s.dx * t,
+          cz = s.az + s.dz * t;
+        const hw = s.w0 + (s.w1 - s.w0) * t;
+        const count = 1 + Math.floor(rng() * 3);
+        for (let k = 0; k < count; k++) {
+          const x = cx + (rng() - 0.5) * (hw * 2.3 + 2);
+          const z = cz + (rng() - 0.5) * (hw * 2.3 + 2);
+          const dist = Math.hypot(x - cx, z - cz);
+          const emerge = rng() < (dist > hw * 0.65 ? 0.45 : 0.2);
+          const scale = emerge ? 0.55 + rng() * (hw * 0.24) : 0.28 + rng() * 0.55;
+          addWaterRock(x, z, scale, emerge, 1.0, WATER_Y);
+        }
+      }
+    }
+  }
+  // Mirror Lake natural shoreline boulders, emergent rock clusters & submerged stones (calm lake ripples)
+  for (let i = 0; i < 48; i++) {
+    const a = rng() * Math.PI * 2;
+    const rad = i < 28 ? 0.8 + rng() * 0.42 : 0.2 + rng() * 0.65;
+    const x = mirrorLake.x + Math.cos(a) * mirrorLake.rx * rad;
+    const z = mirrorLake.z + Math.sin(a) * mirrorLake.rz * rad;
+    if (x < mirrorLake.x - 10 && rng() < 0.6) continue;
+    const emerge = i < 28 ? rng() < 0.62 : rng() < 0.25;
+    addWaterRock(x, z, emerge ? 0.7 + rng() * 1.1 : 0.35 + rng() * 0.65, emerge, 0.22, WATER_Y);
+  }
+  // Elevated driveable lakes: Fernwood Pond & Willow Lake (calm ripples, low crossing stones, clustered shore rocks)
+  for (const lk of driveableLakes) {
+    for (let i = 0; i < 30; i++) {
+      const a = rng() * Math.PI * 2;
+      const rad = i < 18 ? 0.84 + rng() * 0.36 : 0.15 + rng() * 0.65;
+      const x = lk.x + Math.cos(a) * lk.rx * rad;
+      const z = lk.z + Math.sin(a) * lk.rz * rad;
+      if (lakeNorm(x, z) < 0) continue;
+      const rNorm = driveableLakeNorm(x, z, lk);
+      const emerge = rNorm > 0.72 ? rng() < 0.58 : rng() < 0.18;
+      addWaterRock(x, z, emerge ? 0.55 + rng() * 0.85 : 0.28 + rng() * 0.55, emerge, 0.2, lk.waterY);
+    }
+  }
+  return { physical, scatter, waterRocks };
 }
 
 export function rockSystem(
@@ -708,10 +853,12 @@ export function rockSystem(
   d: Drive,
   wetUniform: { value: number },
   geosData: ReturnType<typeof buildRockGeometries>,
+  sharedMat?: T.MeshStandardMaterial,
 ) {
   const { geos, hullVerts } = geosData;
-  const mat = createRockMaterial(wetUniform);
-  const { physical, scatter } = generateRockSpecs();
+  const mat = sharedMat ?? createRockMaterial(wetUniform);
+  const ownsMat = !sharedMat;
+  const { physical, scatter, waterRocks } = generateRockSpecs();
   // Fill only gaps in recovery coverage, using the same embedded boulder
   // geometry, instancing and collider stream as the existing rock gardens.
   const nearby: Anchor[] = [], candidate = new T.Vector3();
@@ -756,9 +903,10 @@ export function rockSystem(
   const color = new T.Color();
   const rng = random(4409);
 
+  // Group instances into 192m spatial cells (cuts draw calls from 190 -> 81 while preserving culling).
   const renderCells = new Map<string, RockSpec[]>();
   for (const r of [...physical, ...scatter]) {
-    const key = [r.kind, Math.floor(r.x / 96), Math.floor(r.z / 96)].join(",");
+    const key = [r.kind, Math.floor(r.x / 192), Math.floor(r.z / 192)].join(",");
     if (!renderCells.has(key)) renderCells.set(key, []);
     renderCells.get(key)!.push(r);
   }
@@ -848,6 +996,7 @@ export function rockSystem(
 
   return {
     count: physical.length,
+    waterRocks,
     sync,
     dispose() {
       for (const im of meshes) {
@@ -858,7 +1007,7 @@ export function rockSystem(
         for (const col of c.live) d.world.removeCollider(col, false);
         c.live = [];
       }
-      mat.dispose();
+      if (ownsMat) mat.dispose();
       for (const t of Object.values(rockMaps)) t.dispose();
     },
   };

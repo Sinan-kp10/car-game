@@ -4,6 +4,11 @@ import { structures, recoveryPosts } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { pads, ground, roads, route, random } from "./map.ts";
+import {
+  sampleWaterNetwork,
+  driveableLakes,
+  driveableLakeNorm,
+} from "./water-network.ts";
 import type { Drive } from "../vehicle/drive.ts";
 export function populate(
   d: Drive,
@@ -123,18 +128,32 @@ export function populate(
             rockAnnex(x, z, 3) ||
             (Math.abs(z) < 12 && Math.abs(x) > 303 && Math.abs(x) < 335) ||
             y < 0.16 ||
+            driveableLakes.some(
+              (lk) =>
+                Math.abs(x - lk.x) < lk.rx * 1.4 &&
+                Math.abs(z - lk.z) < lk.rz * 1.4 &&
+                driveableLakeNorm(x, z, lk) < 1.08,
+            ) ||
             (Math.abs(x) < 4 && Math.abs(z) < 12)
           )
             continue;
           const angle = seed() * Math.PI;
           if (j < 57) {
+            // Broad meadows with wooded ridges and riparian groves. Coherent
+            // habitat patches replace the old nearly uniform forest carpet.
+            const clearing = Math.exp(-((x - 85) ** 2 / 3600 + (z - 205) ** 2 / 6400)) +
+              Math.exp(-((x + 170) ** 2 / 2500 + (z + 225) ** 2 / 4900));
+            const density = (0.68 - 0.29 * Math.sin(x / 36 + z / 22)) *
+              (1 - .92 * T.MathUtils.smoothstep(clearing, .28, .85));
             if (
               dist < width + 1.3 ||
-              seed() < 0.32 + 0.29 * Math.sin(x / 36 + z / 22)
+              seed() > density
             )
               continue;
             const h = 8 + seed() * 14,
               i = seed() < 0.5 ? 0 : 1;
+            const slope = Math.max(Math.abs(ground(x+1,z)-ground(x-1,z)),Math.abs(ground(x,z+1)-ground(x,z-1))) / 2;
+            if (slope > 1.15) continue;
             for (let a = 0; a < 3; a++)
               put(
                 i,
@@ -163,13 +182,29 @@ export function populate(
               (r === 0 || Math.abs(z) > 260 || Math.cos(z * 0.14) < 0.2)
             )
               continue;
-            const h = on
+            // Off-route talus forms coherent clusters; riparian banks also carry natural boulders/stones.
+            const nearShore =
+              !north &&
+              dist > width + 2.4 &&
+              y <= 1.4 &&
+              sampleWaterNetwork(x, z).bank > 0.25;
+            if (!on && !nearShore && (Math.abs(ground(x+1,z)-ground(x-1,z)) > 2.6 ||
+              Math.abs(ground(x,z+1)-ground(x,z-1)) > 2.6 ||
+              Math.sin(x*.047+Math.cos(z*.033)) * Math.cos(z*.061) < .22)) continue;
+            const h = nearShore
+              ? 0.18 + seed() ** 2 * 0.95
+              : !on && j < 61 && dist > width + 16
+              ? 3.5 + seed() * 4
+              : on
               ? 0.09 + seed() * 0.18
               : dist < width + 3.7
                 ? 0.11 + seed() * 0.45
                 : 0.3 + seed() ** 3 * 3;
-            put(4, x, y - h * (north ? 0.34 : 0.18), z, h * 1.24, h * 0.88, h, angle);
-            if (h >= 1.2 && !clearApproach) d.winches.register("Stable rock", x, y + h * 0.55, z, h * 0.7);
+            const base = h > 1.2
+              ? Math.min(y, ground(x-h*.45,z),ground(x+h*.45,z),ground(x,z-h*.4),ground(x,z+h*.4))
+              : y;
+            put(4, x, base - h * .18, z, h * 1.24, h * 0.88, h, angle);
+            if (h >= 1.2 && !clearApproach) d.winches.register("Stable rock", x, base + h * 0.55, z, h * 0.7);
             if (h > 0.17 && !clearApproach) {
               const rq = new T.Quaternion().setFromAxisAngle(
                 new T.Vector3(0, 1, 0),
@@ -182,12 +217,13 @@ export function populate(
                   h * 0.48,
                   h * 0.12,
                 )
-                  .setTranslation(x, y + h * 0.24, z)
+                  .setTranslation(x, base + h * 0.24, z)
                   .setRotation({ x: rq.x, y: rq.y, z: rq.z, w: rq.w })
                   .setFriction(0.95),
               );
             }
           } else if (dist > width - 0.48 && (dist < 18 || j < 215)) {
+            if (Math.abs(ground(x+1,z)-ground(x-1,z)) > 2 || Math.abs(ground(x,z+1)-ground(x,z-1)) > 2) continue;
             const i = seed() < 0.26 ? 2 : 3,
               h = (i === 2 ? 1.98 : 1.06) * (0.42 + seed() * 0.78);
             for (let a = 0; a < 2; a++)

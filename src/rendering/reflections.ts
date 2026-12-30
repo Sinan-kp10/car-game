@@ -18,7 +18,6 @@ export function waterReflection(material: T.Material) {
     uniforms,
     add(mesh:T.Mesh){surfaces.push({mesh,bounds:new T.Box3().setFromObject(mesh)});},
     render(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.PerspectiveCamera,q:number,time:number){
-      if(q===0 || !renderer.extensions.has('EXT_color_buffer_float')){release();return;}
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       let selected:typeof surfaces[number]|undefined, nearest=65*65;
@@ -30,14 +29,19 @@ export function waterReflection(material: T.Material) {
       }
       if(!selected){uniforms.waterReflectionStrength.value=0;return;}
       if(!mirror){mirror=new Reflector(new T.PlaneGeometry(1,1),{textureWidth:256,textureHeight:256,multisample:0,clipBias:.003});mirror.rotation.x=-Math.PI/2;lastTime=-Infinity;}
-      const resolution=q===2?512:256, target=mirror.getRenderTarget();
+      const resolution=[128,256,512][q], target=mirror.getRenderTarget();
+      // Byte targets retain local reflections on devices without float buffers.
+      const type=renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType;
+      if(target.texture.type!==type){target.dispose();target.texture.type=type;lastTime=-Infinity;}
       if(target.width!==resolution){target.setSize(resolution,resolution);lastTime=-Infinity;}
       const plane=selected.mesh.position.y;
-      const changed=Math.abs(plane-lastPlane)>.01 || lastCamera.distanceToSquared(camera.position)>4 || lastRotation.angleTo(camera.quaternion)>.08;
+      const changed=Math.abs(plane-lastPlane)>.01 || lastCamera.distanceToSquared(camera.position)>.0025 || lastRotation.angleTo(camera.quaternion)>.005;
       uniforms.waterReflectionStrength.value=1;
-      if(!changed && time-lastTime<(q===2?1/15:1/8))return;
+      // Camera motion must not bypass the reflection budget every frame.
+      if(Math.abs(plane-lastPlane)<.01 && time-lastTime<[1/6,1/10,1/20][q])return;
+      if(!changed && time-lastTime<1/4)return;
       mirror.position.set(0,plane,0);mirror.updateMatrixWorld(true);
-      const needsShadow=renderer.shadowMap.needsUpdate;
+      const needsShadow=renderer.shadowMap.needsUpdate, wasVisible=material.visible;
       material.visible=false;renderer.shadowMap.needsUpdate=false;
       try {
         mirror.onBeforeRender(renderer,scene,camera,mirror.geometry,mirror.material as T.Material,null!);
@@ -46,7 +50,7 @@ export function waterReflection(material: T.Material) {
         uniforms.waterReflectionMatrix.value.copy(shader.uniforms.textureMatrix.value).multiply(inverse.copy(mirror.matrixWorld).invert());
         uniforms.waterReflectionPlane.value=plane;
         lastTime=time;lastPlane=plane;lastCamera.copy(camera.position);lastRotation.copy(camera.quaternion);
-      } finally {material.visible=true;renderer.shadowMap.needsUpdate=needsShadow;}
+      } finally {material.visible=wasVisible;renderer.shadowMap.needsUpdate=needsShadow;}
     },
     dispose:release,
   };

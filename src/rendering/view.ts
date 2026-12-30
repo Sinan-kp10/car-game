@@ -91,7 +91,8 @@ export function view(
   const mud = mudSystem(scene);
   mudSurfaceAt = mud.surfaceAt;
   d.rutAt = mud.rutAt;
-  const rocks = rockSystem(scene, d, rockWet, rockGeos);
+  const rocks = rockSystem(scene, d, rockWet, rockGeos, forestRockMat);
+  land.water.bindRocks(land.waterMeshes, rocks.waterRocks);
   const origSyncObstacles = d.syncObstacles;
   d.syncObstacles = () => {
     origSyncObstacles();
@@ -541,7 +542,7 @@ export function view(
       m.position.y += 0.024;
     }
     const lv = d.body.linvel();
-    stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
+    stream.step(p, [250, 360, 480][q], lv.x, lv.z, [350, 490, 650][q]);
     waterEnv.sunDir.set(lightOffX, lightOffY, lightOffZ).normalize();
     waterEnv.night = night;
     waterEnv.cloud = sky.material.uniforms.cloud.value;
@@ -638,6 +639,7 @@ export function view(
     particles.dispose();
     environment.dispose();
     land.water.dispose();
+    land.dispose();
     hdrTarget?.dispose();
     const resources = new Set<{ dispose(): void }>([earth, plants, envTex]);
     scene.traverse((obj) => {
@@ -671,9 +673,14 @@ export function view(
       prepareTeleport: (point: T.Vector3) => stream.warm(point, 180, () => {}),
     } : {}),
     async prepare(progress: (done: number, total: number) => void) {
-      await stream.warm(d.position, [500, 720, 1100][state.quality], progress);
+      await stream.warm(d.position, [250, 360, 480][state.quality], progress);
+      state.snap = true;
+      renderer.shadowMap.needsUpdate = true;
       render(0, 1);
       await renderer.compileAsync(scene, camera);
+      // Warm shadows, water reflections, and post-processing after shader compilation.
+      renderer.shadowMap.needsUpdate = true;
+      render(0, 1);
     },
     frameBudget(seconds: number) {
       if (state.quality !== 0 || seconds > 0.2) return;

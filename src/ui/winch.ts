@@ -2,7 +2,7 @@ import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import type { Drive } from "../vehicle/drive";
 import { surfaceGround } from "../world/map";
-import { winchRange, type Anchor, type AnchorVisual } from "../vehicle/winch";
+import { type Anchor, type AnchorVisual } from "../vehicle/winch";
 
 const CABLE_SEGMENTS = 24;
 const CABLE_CLEARANCE = 0.04;
@@ -280,20 +280,7 @@ export function winchView(
     return mask.data[(y * 128 + x) * 4 + 3] >= material.alphaTest * 255;
   }
   function cameraClear(anchor: Anchor) {
-    sample.subVectors(anchor.point, camera.position);
-    const distance = sample.length();
-    sample.multiplyScalar(1 / Math.max(distance, 0.001));
-    Object.assign(physicsRay.origin, camera.position);
-    Object.assign(physicsRay.dir, sample);
-    return !d.world.castRay(
-      physicsRay,
-      Math.max(0, distance - anchor.radius - 0.15),
-      true,
-      undefined,
-      undefined,
-      undefined,
-      d.body,
-    );
+    return !d.winches.obstructed(camera.position, anchor);
   }
   function updateCanvasRect() {
     const rect = canvas.getBoundingClientRect();
@@ -332,10 +319,21 @@ export function winchView(
   }
   function highlight(anchor: Anchor) {
     hovered = anchor;
-    const valid = d.winches.valid(selected, anchor);
+    const reason = d.winches.reason(selected, anchor);
+    const valid = reason === "";
     overlayMaterial.color.setHex(valid ? 0x50e68a : 0xf05e5e);
     const distance = d.winches.mount(selected, mount).distanceTo(anchor.point);
-    tooltip.textContent = `${distance.toFixed(1)} m${!valid && distance <= winchRange ? " - blocked" : ""}`;
+    const suffix =
+      reason === "range"
+        ? " · Out of Range"
+        : reason === "blocked"
+          ? " · Blocked"
+          : reason === "too-close"
+            ? " · Too Close"
+            : reason === "angle"
+              ? " · Wrong Side"
+              : "";
+    tooltip.textContent = `${distance.toFixed(1)} m${suffix}`;
     tooltip.dataset.valid = String(valid);
     position(tooltip, anchor.point);
     let index = 0;

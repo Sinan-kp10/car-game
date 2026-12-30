@@ -48,6 +48,7 @@ export function suv(model?: T.Object3D) {
   transform.setPosition(0, -0.4 - 0.3945 * scale, 0.125 * scale);
   const driver = new T.Vector3(0.39, 1.48, -0.15).applyMatrix4(transform);
   const tyreMats: { mat: T.MeshStandardMaterial; base: T.Color }[] = [];
+  const bodyWet = { value: 0 }, bodyDirt = { value: 0 };
   const mudColor = new T.Color(0x4a2f1a);
   if (model) {
     model.updateMatrixWorld(true);
@@ -68,6 +69,16 @@ export function suv(model?: T.Object3D) {
         paint.clearcoat = 0.88;
         paint.clearcoatRoughness = 0.16;
         paint.envMapIntensity = 1.0;
+        paint.onBeforeCompile = (s) => {
+          Object.assign(s.uniforms, { bodyWet, bodyDirt });
+          s.vertexShader = "varying vec3 bodyPoint;\n" + s.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nbodyPoint=position;");
+          s.fragmentShader = "varying vec3 bodyPoint; uniform float bodyWet,bodyDirt;\n" + s.fragmentShader
+            .replace("#include <color_fragment>", `#include <color_fragment>
+              float fleck=fract(sin(dot(floor(bodyPoint.xz*65.),vec2(12.9898,78.233)))*43758.5453);
+              float soil=bodyDirt*(1.-smoothstep(.15,.95,bodyPoint.y))*(.3+.7*smoothstep(.36,.7,fleck));
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.105,.066,.032),soil*.7);`)
+            .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor*(1.-bodyWet*.45),.88,soil);");
+        };
         material = paint;
       }
       if (material.name === "interior_part") {
@@ -271,6 +282,8 @@ export function suv(model?: T.Object3D) {
         );
       });
       steering.quaternion.setFromAxisAngle(steeringAxis, d.steer * 5);
+      bodyWet.value = d.wet;
+      bodyDirt.value = d.mudCoat;
       for (const { mat, base } of tyreMats) {
         mat.color.copy(base).lerp(mudColor, d.mudCoat * 0.65);
         mat.roughness = 0.78 - d.wet * 0.28 + d.mudCoat * 0.12;
