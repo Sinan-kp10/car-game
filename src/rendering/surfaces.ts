@@ -1,5 +1,10 @@
 import * as T from "three";
 
+export const materialDetail = { value: 1 };
+export const surfaceNoise = `
+float surfaceHash(vec2 p){vec3 v=fract(vec3(p.xyx)*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
+float surfaceNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(surfaceHash(i),surfaceHash(i+vec2(1,0)),f.x),mix(surfaceHash(i+vec2(0,1)),surfaceHash(i+1.),f.x),f.y);}
+`;
 export const surfaceMaps: Record<string, T.Texture> = {};
 export async function loadSurfaceMaps() {
   const loader = new T.TextureLoader();
@@ -30,6 +35,7 @@ export function texturedDetail(
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    shader.uniforms.detailStrength = materialDetail;
     for (const name of ["Diffuse", "nor_gl", "Rough", "AO"])
       shader.uniforms[`detail${name}`] = {
         value: surfaceMaps[`${asset}-${name}`],
@@ -47,7 +53,7 @@ export function texturedDetail(
       );
     shader.fragmentShader =
       `varying vec3 detailPoint;
-      uniform sampler2D detailDiffuse,detailnor_gl,detailRough,detailAO;\n` +
+      uniform float detailStrength; uniform sampler2D detailDiffuse,detailnor_gl,detailRough,detailAO;\n` +
       shader.fragmentShader
         .replace(
           "#include <map_fragment>",
@@ -56,8 +62,9 @@ export function texturedDetail(
         vec2 detailUV=worldN.y>max(worldN.x,worldN.z)?detailPoint.xz:
           worldN.x>worldN.z?detailPoint.zy:detailPoint.xy;
         detailUV/=${metres.toFixed(2)};
+        float detailFade=detailStrength*(1.-smoothstep(18.,100.,length(vViewPosition)));
         vec3 detailColor=texture2D(detailDiffuse,detailUV).rgb;
-        diffuseColor.rgb*=mix(vec3(1.),clamp(detailColor*2.,vec3(.25),vec3(1.4)),${amount.toFixed(2)});
+        diffuseColor.rgb*=mix(vec3(1.),clamp(detailColor*2.,vec3(.25),vec3(1.4)),${amount.toFixed(2)}*(.4+.6*detailFade));
         diffuseColor.rgb*=mix(1.,texture2D(detailAO,detailUV).r,${(amount * 0.3).toFixed(2)});`,
         )
         .replace(
@@ -74,7 +81,7 @@ export function texturedDetail(
         vec3 tangent=dpdx*duvdy.y-dpdy*duvdx.y;
         vec3 bitangent=-dpdx*duvdy.x+dpdy*duvdx.x;
         tangent/=max(length(tangent),.0001); bitangent/=max(length(bitangent),.0001);
-        normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*${(amount * 0.25).toFixed(2)});`,
+        normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*${(amount * 0.25).toFixed(2)}*detailFade);`,
         );
   };
   material.customProgramCacheKey = () => `detail-${asset}-${amount}-${metres}`;

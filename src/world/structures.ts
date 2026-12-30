@@ -421,8 +421,8 @@ const logCrossings: [number, number, "x" | "z", [number, number, number][]][] = 
   [-55, -664, "x", [[-1.5, 0.52, -0.14], [1.6, 0.46, 0.1]]],
   [62, -712, "x", [[-2.2, 0.48, 0.08], [0.6, 0.56, -0.12]]],
   [45, -808, "x", [[-2.4, 0.5, 0.07], [0.1, 0.58, -0.09], [2.8, 0.46, 0.13]]],
-  // Combined mud + log crossing inside Highland Upper Mire & curve log on Hairpin 2
-  [-22, -856, "x", [[-1.7, 0.5, 0.11], [1.6, 0.56, -0.12]]],
+  // Approach log crossing just east of Highland Upper Mire & curve log on Hairpin 2
+  [8, -856, "x", [[-1.7, 0.42, 0.11], [1.6, 0.46, -0.12]]],
   [143, -592, "z", [[-1.4, 0.46, 0.15], [1.5, 0.52, -0.1]]],
   // Main world Forest Loop & Timber Run log crossings
   [roads(245)[0], 245, "z", [[-1.8, 0.46, 0.08], [1.7, 0.5, -0.09]]],
@@ -439,3 +439,12 @@ for (const [cx, cz, axis, logs] of logCrossings) {
     part("wood", lx, centerY, lz, dia, dia, 5.8, true, 0, ry, Math.PI / 2, true);
   }
 }
+
+// Independent recovery lane in the unused gap between the western and centre lanes of the Test Yard.
+export const recoveryPosts = [[267, 23.8, 289], [267, 23.8, 255], [267, 28.3, 232]];
+for (const [x,y,z] of recoveryPosts) {
+  part("iron", x, y - 0.35, z, 0.6, 1.8, 0.6);
+  part("amber", x, y + 0.3, z, 0.66, 0.2, 0.66, false);
+}
+part("cement", 267, 25.1, 239, 5, 0.4, 12, true, 0.38);
+part("cement", 267, 25.2, 227, 5, 4.4, 12);

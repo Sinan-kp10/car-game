@@ -34,28 +34,21 @@ export function stream(x: number) {
 export const pools = [
   [0, -568, nearest(0, -568)!.y + 0.02],
   [25, -568, nearest(25, -568)!.y + 0.04],
-  [-12, -616, nearest(-12, -616)!.y + 0.06],
-  [-36, -616, nearest(-36, -616)!.y + 0.05],
   [68, -664, nearest(68, -664)!.y + 0.02],
   [-58, -712, nearest(-58, -712)!.y + 0.05],
   [64, -712, nearest(64, -712)!.y + 0.03],
-  [14, -760, nearest(14, -760)!.y + 0.05],
-  [42, -760, nearest(42, -760)!.y + 0.06],
   [-88, -808, nearest(-88, -808)!.y + 0.02],
-  [-46, -856, nearest(-46, -856)!.y + 0.06],
-  [-98, 22, nearest(-98, 22)!.y + 0.05],
-  [-95, 36, nearest(-95, 36)!.y + 0.04],
   [110, 26, nearest(110, 26)!.y + 0.05],
   [110, -24, nearest(110, -24)!.y + 0.04],
   [-1.4, 292, 10.63],
   [-244, 176, 20.96],
   [-190, 213, 14.92],
-  [-97, 29, 5.92],
   [-10.6, 228, 8.8],
   [-17.4, 173, 14.91],
   [25.3, -193, 41.68],
 ];
 export function poolAt(x: number, z: number) {
+  if (mudBedAt(x, z)) return undefined;
   return pools.find(
     ([a, b]) =>
       abs(b - z) < 3.4 && ((x - a) / 2.3) ** 2 + ((z - b) / 3.4) ** 2 < 1,
@@ -71,6 +64,7 @@ export type MudBedDef = {
   climb?: number;
 };
 export const mudBeds: MudBedDef[] = [
+  { name: "Winch Practice Bog", x: 267, z: 272, w: 6, l: 12, depth: 0.65 },
   { name: "Highland Fern Bog", x: -25, z: -616, w: 56, l: 8.5, depth: 0.62 },
   { name: "Highland Saddle Mud", x: 25, z: -760, w: 62, l: 8.5, depth: 0.68 },
   { name: "Highland Upper Mire", x: -38, z: -856, w: 54, l: 8.5, depth: 0.72 },
@@ -380,12 +374,12 @@ export function surface(x: number, z: number, y: number) {
     if (z >= 448) return e && e.d < e.width + 2 ? "gravel" : "grass";
   }
   if (bridge(x, z) && y > 1) return x > 300 ? "concrete" : "wood";
-  if (y < 0.1 || (poolAt(x, z) && y < poolAt(x, z)![2])) return "water";
-  if (park(x, z, 0) && y > 23.015)
-    return abs(x - 300) < 4 ? "wood" : "concrete";
   const bed = mudBedAt(x, z);
   if (bed && bed.weight > 0.35) return "deep";
   if (bed) return "mud";
+  if (y < 0.1 || (poolAt(x, z) && y < poolAt(x, z)![2])) return "water";
+  if (park(x, z, 0) && y > 23.015)
+    return abs(x - 300) < 4 ? "wood" : "concrete";
   const near = nearest(x, z);
   if (near && near.dist < near.road.width && legacy(x, z).dist > 3.8)
     return near.road.type;

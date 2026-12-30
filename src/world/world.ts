@@ -1,4 +1,4 @@
-import { texturedDetail } from "../rendering/surfaces";
+import { texturedDetail, surfaceNoise } from "../rendering/surfaces";
 import { waterSurface, type WaterEnv } from "../rendering/water";
 import type { WorldStream } from "../rendering/streaming";
 import { highlandSummit } from "./network.ts";
@@ -10,7 +10,6 @@ import * as T from "three";
 
 import {
   pools,
-  mudBedAt,
   mountainRows,
   size,
   n,
@@ -40,7 +39,9 @@ export function landscape(
     vertexColors: true,
     roughness: 0.89,
   });
+  const terrainWet = { value: 0 };
   terrain.onBeforeCompile = (s) => {
+    s.uniforms.terrainWet = terrainWet;
     s.uniforms.atlas = { value: earth };
     s.vertexShader =
       "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
@@ -49,7 +50,7 @@ export function landscape(
         "#include <begin_vertex>\n point=position; track=rut;sandy=sand; vWorldNorm=normalize(mat3(modelMatrix)*objectNormal);",
       );
     s.fragmentShader =
-      "varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
+      surfaceNoise + "uniform float terrainWet; varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.fragmentShader
         .replace(
           "#include <color_fragment>",
@@ -58,7 +59,7 @@ export function landscape(
  vec2 uv=.012+.476*abs(fract(p*.103)*2.-1.);
  vec2 pr=mat2(.8,-.6,.6,.8)*p*.047+vec2(17.3,9.1);
  vec2 uv2=.012+.476*abs(fract(pr)*2.-1.);
- float bMix=.5+.5*sin(p.x*.052+cos(p.y*.061)*1.4);
+ float bMix=surfaceNoise(p*.062);
  vec3 dirt=mix(texture2D(atlas,uv+vec2(0,.5)).rgb,texture2D(atlas,uv2+vec2(0,.5)).rgb,bMix*.45);
  vec3 moss=mix(texture2D(atlas,uv+.5).rgb,texture2D(atlas,uv2+.5).rgb,bMix*.4)*vec3(.58,.86,.49);
  vec3 mud=mix(texture2D(atlas,uv).rgb,texture2D(atlas,uv2).rgb,bMix*.35)*vec3(.74,.62,.52);
@@ -69,7 +70,7 @@ export function landscape(
  vec2 uvz=.012+.476*abs(fract(point.xy*.095)*2.-1.);
  vec3 rockY=mix(texture2D(atlas,uv+vec2(.5,0)).rgb,texture2D(atlas,uv2+vec2(.5,0)).rgb,bMix*.45);
  vec3 rock=texture2D(atlas,uvx+vec2(.5,0)).rgb*tw.x+rockY*tw.y+texture2D(atlas,uvz+vec2(.5,0)).rgb*tw.z;
- float cliffMask=smoothstep(.82,.48,abs(vWorldNorm.y));
+ float cliffMask=1.-smoothstep(.48,.82,abs(vWorldNorm.y));
  float g=smoothstep(.12,.86,vColor.x+(dirt.r-.25)*.74)*(1.-cliffMask*.85);
  dirt=mix(dirt,dirt*vec3(1.65,2.21,2.41),sandy);
  float stripe=smoothstep(.17,.52,abs(track-.96+.053*sin(point.z*2.))+(dirt.g-.2)*.45);
@@ -77,10 +78,13 @@ export function landscape(
  float mudRough=smoothstep(.25,.85,vColor.y);
  vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
  float rockAmt=clamp(max(vColor.z,cliffMask),0.,1.);
- diffuseColor.rgb*=mix(base,rock,rockAmt)*(.77+.13*sin(p.x*.63+sin(p.y))+.1*cos(p.y*1.13+p.x*.52));
+ diffuseColor.rgb*=mix(base,rock,rockAmt)*(.82+.23*surfaceNoise(p*.21));
  diffuseColor.rgb*=mix(1.,.72+.28*sin(p.x*1.9+p.y*2.3),mudRough*.35);
  `,
         )
+        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+          roughnessFactor=mix(mix(.86,.97,g),.62,mudRough)*(1.-terrainWet*.25);
+          roughnessFactor=mix(roughnessFactor,.84-terrainWet*.32,rockAmt);`)
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
@@ -511,24 +515,34 @@ export function landscape(
     alphaTest: 0.365,
     side: T.DoubleSide,
   });
+  const foliageLight = { value: new T.Vector3(0,1,0) }, foliageColor = { value: new T.Color() }, transmission = { value: .5 };
   foliage.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { foliageLight, foliageColor, transmission });
     s.uniforms.tick = time;
     s.fragmentShader = s.fragmentShader.replace(
       "#include <normal_fragment_begin>",
       "#include <normal_fragment_begin>\n if(dot(vViewPosition,vViewPosition)<2.56)discard;normal=normalize(mat3(viewMatrix)*vec3(0.,1.,.15));",
     );
     s.vertexShader =
-      "uniform float tick; varying float crownH;\n" +
+      "uniform float tick; varying float crownH; varying float leafVariation;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n crownH=clamp(position.y,0.,1.); transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
+        "#include <begin_vertex>\n leafVariation=fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913); crownH=clamp(position.y,0.,1.); transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
       );
     s.fragmentShader =
-      "varying float crownH;\n" +
+      "varying float crownH; varying float leafVariation; uniform vec3 foliageLight,foliageColor; uniform float transmission;\n" +
       s.fragmentShader.replace(
         "#include <color_fragment>",
-        "#include <color_fragment>\n diffuseColor.rgb*=mix(.72,1.10,crownH)*vec3(1.,.98,.94);",
+        "#include <color_fragment>\n diffuseColor.rgb*=mix(.72,1.04,crownH)*mix(vec3(.91,.98,.86),vec3(1.04,.98,.91),leafVariation);",
       );
+  };
+  const leafCompile = foliage.onBeforeCompile;
+  foliage.onBeforeCompile = (shader, renderer) => {
+    leafCompile.call(foliage, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>")
+      .replace("#include <opaque_fragment>", `float backLight=pow(max(dot(-normalize(vViewPosition),normalize(mat3(viewMatrix)*foliageLight)),0.),3.);
+        outgoingLight+=diffuseColor.rgb*foliageColor*backLight*crownH*transmission*.18*getShadowMask();
+        #include <opaque_fragment>`);
   };
   // Both tree cutouts occupy the same row of the atlas. Select by trunk
   // position so the crossed planes on each tree use the same cutout.
@@ -637,6 +651,7 @@ export function landscape(
         );
         list.forEach((m, j) => {
           o.setMatrixAt(j, m);
+          if (i === 0 || i === 4) d.winches.bindVisual(m.elements[12], m.elements[14], o, j);
           const v = 0.38 + seed() * 0.46;
           o.setColorAt(j, new T.Color(v * 0.89, v, v * 0.95));
         });
@@ -648,6 +663,11 @@ export function landscape(
     });
   });
 
+  let siteIndex = 0;
+  for (const list of batchesBySite.values()) {
+    const mesh = sites[siteIndex++];
+    list.forEach((b,i) => d.winches.bindVisual(b.x,b.z,mesh,i));
+  }
   const bark = new T.CylinderGeometry(0.27, 0.36, 6, 18, 8);
   for (let i = 0; i < bark.attributes.position.count; i++) {
     const uv = bark.attributes.uv;
@@ -662,6 +682,7 @@ export function landscape(
     log.position.set(x, ground(x, z) + 0.19, z);
     log.updateMatrix();
     logs.setMatrixAt(i, log.matrix);
+    d.winches.bindVisual(x,z,logs,i);
   });
   scene.add(logs);
   const waterFinish = waterSurface(earth);
@@ -676,8 +697,7 @@ export function landscape(
     pool.rotation.x = -Math.PI / 2;
     pool.scale.set(2.35, 3.25, 1);
     pool.position.set(x, h, z);
-    // Muddy pools inside MudBeds carry heavy turbidity; rocky streams stay clearer.
-    waterFinish.depth(pool, mudBedAt(x, z) ? 0.82 : 0.28);
+    waterFinish.depth(pool, 0.28);
     scene.add(pool);
   }
   // Western Ghats layered panorama + distant valley village (no hollow fog-wall cylinder!)
@@ -685,7 +705,7 @@ export function landscape(
   const last = new V();
   let lastQ = -1,
     revision = -1;
-  return (
+  const update = (
     p: T.Vector3,
     q: number,
     wet: number,
@@ -696,6 +716,9 @@ export function landscape(
     panorama.update(night, p);
     waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining, waterEnv);
     time.value = t;
+    transmission.value = [.25,.6,1][q];
+    if(waterEnv){foliageLight.value.copy(waterEnv.sunDir);foliageColor.value.copy(waterEnv.sunColor).multiplyScalar((1-night*.85)*(1-waterEnv.cloud*.7));}
+    terrainWet.value = wet;
     terrain.roughness = 0.94 - wet * 0.27;
     terrain.color.setScalar(1 - wet * 0.27);
     if (
@@ -740,4 +763,5 @@ export function landscape(
       });
     }
   };
+  return Object.assign(update, { water: waterFinish });
 }

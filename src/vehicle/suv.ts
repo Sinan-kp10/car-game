@@ -55,12 +55,17 @@ export function suv(model?: T.Object3D) {
     model.traverse((o) => {
       if (o instanceof T.Mesh) originals.push(o);
     });
+    const finishes = new Map<T.MeshStandardMaterial, T.MeshStandardMaterial>();
     for (const source of originals) {
-      let material = source.material as T.MeshStandardMaterial;
+      const base = source.material as T.MeshStandardMaterial;
+      let material = finishes.get(base) ?? base;
+      if (!finishes.has(base)) {
       if (material.name.startsWith("bodypaint")) {
         const paint = new T.MeshPhysicalMaterial();
         T.MeshStandardMaterial.prototype.copy.call(paint, material);
-        paint.clearcoat = 0.82;
+        paint.metalness = 0.42;
+        paint.roughness = 0.3;
+        paint.clearcoat = 0.88;
         paint.clearcoatRoughness = 0.16;
         paint.envMapIntensity = 1.0;
         material = paint;
@@ -69,8 +74,8 @@ export function suv(model?: T.Object3D) {
         material = material.clone();
         // The supplied albedo was multiplied by a near-black baseColor factor.
         material.color.setScalar(0.35);
-        material.roughness = 0.78;
-        material.envMapIntensity = 1.25;
+        material.roughness = 0.86;
+        material.envMapIntensity = 0.7;
       }
       if (material.name === "light_glass") {
         material = material.clone();
@@ -84,6 +89,19 @@ export function suv(model?: T.Object3D) {
         material.roughness = 0.78;
         material.envMapIntensity = 0.65;
         tyreMats.push({ mat: material, base: material.color.clone() });
+      }
+      if (material.name === "Dark_glass") {
+        const glass = new T.MeshPhysicalMaterial();
+        T.MeshStandardMaterial.prototype.copy.call(glass, material);
+        glass.metalness = 0; glass.roughness = .065; glass.ior = 1.5;
+        glass.opacity = .33; glass.envMapIntensity = 1.05;
+        material = glass;
+      }
+      if (/^(crome|crom|silver|bolt|disk)/.test(material.name)) {
+        material = material.clone(); material.metalness = .95;
+        material.roughness = material.name.startsWith("crom") ? .21 : .36;
+      }
+      finishes.set(base, material);
       }
       if (material.name === "shadow") continue;
       const geometry = source.geometry

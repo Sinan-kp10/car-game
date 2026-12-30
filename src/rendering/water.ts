@@ -1,6 +1,7 @@
+import { waterReflection } from "./reflections";
 import * as T from "three";
 import type { Drive } from "../vehicle/drive";
-import { ground, poolAt } from "../world/map";
+import { ground, mudBedAt, poolAt } from "../world/map";
 
 export type WaterEnv = {
   sunDir: T.Vector3;
@@ -19,7 +20,9 @@ export function waterSurface(earth: T.Texture) {
     sunDirU = { value: new T.Vector3(-0.6, 0.6, 0.3).normalize() },
     sunColorU = { value: new T.Color(0xfff4d6) },
     skyTopU = { value: new T.Color(0x3a6fa8) },
-    skyHorizU = { value: new T.Color(0xc8d8e6) };
+    skyHorizU = { value: new T.Color(0xc8d8e6) },
+    cloudSkyColor = new T.Color(0x5d6a75),
+    nightSkyColor = new T.Color(0x0b1630);
   const wakes = {
     value: Array.from({ length: 8 }, () => new T.Vector4(0, 0, 0, -10)),
   };
@@ -36,8 +39,10 @@ export function waterSurface(earth: T.Texture) {
     envMapIntensity: 0.9,
   });
   material.name = "depth-water";
+  const reflection = waterReflection(material);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
+      ...reflection.uniforms,
       waterTime: time,
       waterRain: rain,
       waterDetail: detail,
@@ -60,6 +65,8 @@ export function waterSurface(earth: T.Texture) {
       `varying float depth; varying float silt; varying vec3 waterPoint;
       uniform float waterTime,waterRain,waterDetail,waterNight,waterCloud;
       uniform vec3 waterSunDir,waterSunColor,waterSkyTop,waterSkyHoriz;
+      uniform sampler2D waterReflection; uniform mat4 waterReflectionMatrix;
+      uniform float waterReflectionPlane,waterReflectionStrength;
       uniform vec4 waterWakes[8]; uniform sampler2D waterBed;\n` +
       shader.fragmentShader
         .replace(
@@ -99,9 +106,15 @@ export function waterSurface(earth: T.Texture) {
         vec3 baseCol=mix(bed*.74,tint,absorption*.84+.14);
         // Dynamic sky/horizon Fresnel reflection & subtle sunlit/moonlit glint (no extra render pass)
         vec3 N=normalize(vNormal), V=normalize(vViewPosition);
-        vec3 reflDir=reflect(-V,N);
+        vec3 reflDir=inverseTransformDirection(reflect(-V,N),viewMatrix);
         float reflElev=clamp(reflDir.y*.5+.5,0.,1.);
         vec3 skyRefl=mix(waterSkyHoriz,waterSkyTop,pow(reflElev,.65));
+        vec4 reflected=waterReflectionMatrix*vec4(waterPoint,1.);
+        vec2 reflectionUV=reflected.xy/max(reflected.w,.001);
+        reflectionUV+=bend*.0015*min(depth,1.);
+        float edge=smoothstep(0.,.06,min(min(reflectionUV.x,reflectionUV.y),min(1.-reflectionUV.x,1.-reflectionUV.y)));
+        if(waterReflectionStrength>.5 && abs(waterPoint.y-waterReflectionPlane)<.025 && reflected.w>0.)
+          skyRefl=mix(skyRefl,texture2D(waterReflection,clamp(reflectionUV,.001,.999)).rgb,edge*.92);
         float fresnel=.03+.97*pow(1.-clamp(abs(dot(N,V)),0.,1.),4.6);
         vec3 lDir=normalize((viewMatrix*vec4(waterSunDir,0.)).xyz);
         vec3 hVec=normalize(lDir+V);
@@ -114,7 +127,7 @@ export function waterSurface(earth: T.Texture) {
         diffuseColor.a=clamp(.12+absorption*.76+fresnel*.28,0.,.96)*smoothstep(0.,.022,depth);`,
         );
   };
-  material.customProgramCacheKey = () => "depth-water-refl-v2";
+  material.customProgramCacheKey = () => "depth-water-planar-v3";
   function depth(mesh: T.Mesh, turbidity = 0.08) {
     mesh.updateMatrixWorld(true);
     const pos = mesh.geometry.getAttribute("position"),
@@ -122,7 +135,9 @@ export function waterSurface(earth: T.Texture) {
     const point = new T.Vector3();
     for (let i = 0; i < pos.count; i++) {
       point.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-      values[i] = point.y - ground(point.x, point.z);
+      values[i] = mudBedAt(point.x, point.z)
+        ? 0
+        : point.y - ground(point.x, point.z);
     }
     mesh.geometry.setAttribute("waterDepth", new T.BufferAttribute(values, 1));
     mesh.geometry.setAttribute(
@@ -130,10 +145,13 @@ export function waterSurface(earth: T.Texture) {
       new T.BufferAttribute(new Float32Array(pos.count).fill(turbidity), 1),
     );
     mesh.receiveShadow = true;
+    if (values.some(value => value > 0)) reflection.add(mesh);
   }
   return {
     material,
     depth,
+    reflect: reflection.render,
+    dispose: reflection.dispose,
     update(
       t: number,
       wet: number,
@@ -154,8 +172,8 @@ export function waterSurface(earth: T.Texture) {
         skyHorizU.value.copy(env.fogColor);
         skyTopU.value
           .setHex(0x1f5ca8)
-          .lerp(new T.Color(0x5d6a75), env.cloud * 0.72)
-          .lerp(new T.Color(0x0b1630), env.night);
+          .lerp(cloudSkyColor, env.cloud * 0.72)
+          .lerp(nightSkyColor, env.night);
       }
       for (let i = 0; i < 4; i++) {
         const w = wheels[i];

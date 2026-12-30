@@ -33,6 +33,9 @@ const groups: [string, Icon, [string, Action[] | string][]][] = [
       ["High / low range", ["range"]],
       ["Automatic / manual", ["manual"]],
       ["Recover", ["recover"]],
+      ["Select winch / detach", ["winches"]],
+      ["Winch pull in (hold)", ["winchPull"]],
+      ["Winch pay out (hold)", ["winchPay"]],
     ],
   ],
   [

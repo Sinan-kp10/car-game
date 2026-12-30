@@ -88,6 +88,7 @@ function input(canvas: HTMLCanvasElement) {
     (e) => {
       if (
         !playing ||
+        (game?.winches.open && e.button === 0) ||
         d.selecting ||
         ![0, 2].includes(e.button) ||
         pointer !== undefined
@@ -97,6 +98,7 @@ function input(canvas: HTMLCanvasElement) {
       canvas.focus({ preventScroll: true });
       const canLock =
         !document.pointerLockElement &&
+        !game?.winches.open &&
         modal.hidden &&
         !map?.open &&
         document.getElementById("driving-controls-panel")?.hidden !== false;
@@ -174,7 +176,9 @@ function input(canvas: HTMLCanvasElement) {
     { signal, passive: false },
   );
 }
+let teleporting = false;
 function toggleMap() {
+  if (import.meta.env.DEV && teleporting) return;
   if (map.open) {
     map.hide();
     hud.hidden = false;
@@ -206,6 +210,7 @@ function syncCursor() {
     load.hidden &&
     modal.hidden &&
     !controlsOpen &&
+    !game?.winches.open &&
     !mapOpen;
   if (!hide && document.pointerLockElement) document.exitPointerLock?.();
   document.body.classList.toggle("cursor-hidden", hide);
@@ -291,10 +296,14 @@ function syncHeld(code: string) {
   const held = keyboardKeys.has(code);
   if (held) keys.add(code);
   else keys.delete(code);
+  if (code === bind.winchPull || code === bind.winchPay)
+    d?.winches.operate(playing && keys.has(bind.winchPull) && !game?.winches.open, playing && keys.has(bind.winchPay) && !game?.winches.open);
   if (code === bind.horn)
     audio?.setHorn(held, prefs.engine * 0.01, !!game?.state.mode);
 }
 function clearInput() {
+  d?.winches.stop();
+  game?.winches.close();
   d?.endSelection(false);
   shifter.update();
   keys.clear();
@@ -600,8 +609,32 @@ async function start() {
         signal,
         vehicleModel.scene,
         hdrEnv,
+        syncCursor,
       );
-      map = navigation(hud, game.base, d, toggleMap, signal, notify);
+      const devTeleport = import.meta.env.DEV
+        ? await import("./dev/god-mode")
+        : undefined;
+      map = navigation(hud, game.base, d, toggleMap, signal, notify,
+        import.meta.env.DEV ? async (point) => {
+          if (teleporting) return;
+          teleporting = true;
+          try {
+            await devTeleport!.teleport(d, point.x, point.z, async target => {
+              await game.prepareTeleport!(target);
+              if (signal.aborted) throw Error("Teleport cancelled");
+            });
+            clearInput();
+            acc = 0;
+            map.relocate(false);
+            game.restart();
+            Object.assign(game.state, { snap: true, pitch: 0.234, orbit: 0 });
+            game.render(0, 1);
+            teleporting = false;
+            toggleMap();
+            notify("God Mode: vehicle teleported");
+          } finally { teleporting = false; }
+        } : undefined,
+      );
       game.quality(prefs.quality === 0 ? autoQuality : prefs.quality - 1);
       syncWeather();
       game.state.day = prefs.day;
@@ -676,21 +709,22 @@ function loop(now: number) {
     autoBudgetTime += raw;
     autoBudgetFrames++;
     autoCooldown = Math.max(0, autoCooldown - raw);
-    if (autoBudgetTime >= 2.0 && autoCooldown <= 0) {
+    if (autoBudgetTime >= 4.0 && autoCooldown <= 0) {
       const avgFps = autoBudgetFrames / autoBudgetTime;
       if (avgFps < 38 && autoQuality > 0) {
         autoQuality--;
         game.quality(autoQuality);
-        autoCooldown = 8;
+        autoCooldown = 16;
       } else if (avgFps > 57 && autoQuality < 2) {
         autoQuality++;
         game.quality(autoQuality);
-        autoCooldown = 10;
+        autoCooldown = 24;
       }
       autoBudgetTime = autoBudgetFrames = 0;
     }
   }
   game.frameBudget(raw);
+  d.winches.operate(keys.has(bind.winchPull) && !game.winches.open, keys.has(bind.winchPay) && !game.winches.open);
   acc += delta;
   while (acc >= dt) {
     d.tick(keys);
@@ -748,6 +782,11 @@ function loop(now: number) {
 function activate(k: string) {
   if (!playing) return;
   switch (k) {
+    case bind.winches:
+      if (d.selecting && d.winches.active < 0) break;
+      endDrag();
+      game.winches.toggle();
+      break;
     case bind.parking:
       d.parking = !d.parking;
       break;
@@ -778,13 +817,14 @@ function activate(k: string) {
       recover();
       break;
     case bind.selector:
+      if (game.winches.open) break;
       if (d.beginSelection()) {
         endDrag();
         shifter.update();
       }
       break;
     case bind.camera:
-      if (d.selecting) break;
+      if (d.selecting || game.winches.open) break;
       game.state.mode = (game.state.mode + 1) % 2;
       if (audio?.hornHeld)
         audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
@@ -811,7 +851,8 @@ window.addEventListener(
       return;
     }
     if (k === bind.pause && !e.repeat) {
-      if (!modal.hidden) close();
+      if (game?.winches.open) game.winches.close();
+      else if (!modal.hidden) close();
       else if (playing) showMenu(true);
       else if (paused) start();
       return;
