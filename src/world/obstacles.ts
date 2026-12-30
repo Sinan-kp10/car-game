@@ -1,6 +1,6 @@
 import { pieces } from "./infrastructure.ts";
 import { park, mudAnnex, rockAnnex, nearest } from "./network.ts";
-import { structures } from "./structures.ts";
+import { structures, recoveryPosts } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { pads, ground, roads, route, random } from "./map.ts";
@@ -31,6 +31,7 @@ export function populate(
       }
     }
   };
+  for (const [x,y,z] of recoveryPosts) d.winches.register("Recovery post", x, y, z, 0.45);
   const seed = random(31822);
   const sites = new Map<number, (typeof chunks)[number]>();
   for (const block of [
@@ -140,6 +141,7 @@ export function populate(
                 1,
                 angle + (a * Math.PI) / 3,
               );
+            if (!clearApproach && h >= 12) d.winches.register("Tree", x, y + 0.8, z, h * 0.017);
             if (!clearApproach)
               items.push(
                 R.ColliderDesc.cylinder(h * 0.32, h * 0.017).setTranslation(
@@ -162,6 +164,7 @@ export function populate(
                 ? 0.11 + seed() * 0.45
                 : 0.3 + seed() ** 3 * 3;
             put(4, x, y - h * (north ? 0.34 : 0.18), z, h * 1.24, h * 0.88, h, angle);
+            if (h >= 1.5 && !clearApproach) d.winches.register("Stable rock", x, y + h * 0.55, z, h * 0.7);
             if (h > 0.17 && !clearApproach) {
               const rq = new T.Quaternion().setFromAxisAngle(
                 new T.Vector3(0, 1, 0),

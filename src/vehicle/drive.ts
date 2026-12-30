@@ -1,3 +1,4 @@
+import { Winches } from "./winch.ts";
 import { HPattern } from "../input/h-pattern.ts";
 import { Recovery } from "./recovery.ts";
 import { controls } from "../input/bindings.ts";
@@ -67,6 +68,7 @@ export const spawn = { x: 0, z: start, yaw: 0 };
 export class Drive {
   world = new R.World(new V(0, -9.81, 0));
   body: R.RigidBody;
+  winches: Winches;
   position = new V();
   rotation = new Q();
   prev = new V();
@@ -174,9 +176,11 @@ export class Drive {
         this.body,
       );
     }
+    this.winches = new Winches(this.body, w);
     this.reset(true);
   }
   reset(full = false) {
+    this.winches.reset();
     if (full) {
       this.safe = spawn;
       this.recovery.clear(spawn);
@@ -537,6 +541,7 @@ export class Drive {
         true,
       );
     }
+    this.winches.tick(dt);
     w.step();
     p.copy(b.translation());
     q.copy(b.rotation());

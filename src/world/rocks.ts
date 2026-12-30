@@ -1,3 +1,4 @@
+import { surfaceNoise, materialDetail } from "../rendering/surfaces";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { ground, random, roads, mudBedAt, technicalBridges } from "./map.ts";
@@ -152,6 +153,7 @@ export function createRockMaterial(wetUniform: { value: number }) {
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.rockWet = wetUniform;
+    shader.uniforms.rockDetail = materialDetail;
     shader.uniforms.rockAlb = { value: rockMaps.Diffuse };
     shader.uniforms.rockNormal = { value: rockMaps.nor_gl };
     shader.uniforms.rockRough = { value: rockMaps.Rough };
@@ -175,10 +177,10 @@ export function createRockMaterial(wetUniform: { value: number }) {
          vRockWN = normalize(rwn);`,
       );
     shader.fragmentShader =
-      `varying vec3 vRockWorld;
+      surfaceNoise + `varying vec3 vRockWorld;
        varying vec3 vRockWN;
        varying float vRockH;
-       uniform float rockWet;
+       uniform float rockWet,rockDetail;
        uniform sampler2D rockAlb,rockNormal,rockRough;\n` +
       shader.fragmentShader
         .replace(
@@ -196,7 +198,7 @@ export function createRockMaterial(wetUniform: { value: number }) {
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           float macro = 0.78 + 0.22 * sin(vRockWorld.x * 0.41 + cos(vRockWorld.z * 0.37) * 1.6);
+           float macro = 0.82 + 0.22 * surfaceNoise(vRockWorld.xz * .24);
            float strata = 0.88 + 0.12 * sin(vRockWorld.y * 8.4 + vRockWorld.x * 0.72);
            vec3 stoneTone = vec3(0.58, 0.55, 0.49);
            vec3 soilBase = vec3(0.28, 0.22, 0.17);
@@ -220,7 +222,7 @@ export function createRockMaterial(wetUniform: { value: number }) {
       vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
       vec2 ux=dFdx(rockUV),uy=dFdy(rockUV);
       vec3 tangent=dx*uy.y-dy*ux.y, bitangent=-dx*uy.x+dy*ux.x;
-      normal=normalize(normal+.38*(tangent*grain.x/max(length(tangent),.0001)+bitangent*grain.y/max(length(bitangent),.0001)));
+      normal=normalize(normal+.38*rockDetail*(1.-smoothstep(25.,110.,length(vViewPosition)))*(tangent*grain.x/max(length(tangent),.0001)+bitangent*grain.y/max(length(bitangent),.0001)));
     `,
     );
   };

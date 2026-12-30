@@ -632,3 +632,9 @@
     grid-template-columns: 1fr;
   }
 }
+#winches { position: fixed; top: 9vh; right: 2vw; pointer-events: auto; max-width: min(390px, 94vw); background: #101920eb; border: 1px solid #45505a; border-radius: 7px; padding: 7px; }
+#winches button { font: inherit; color: #eef2f5; background: #26333d; border: 1px solid #52616c; border-radius: 4px; padding: 7px; margin: 3px; cursor: pointer; }
+#winches button:hover, #winches button:focus-visible { border-color: #f59e0b; }
+#winches output { display: block; padding: 8px 3px 3px; }
+#winches small { display: block; padding: 5px; color: #adb8c0; }
+.winch-anchors { max-height: 25vh; overflow-y: auto; line-height: 1.5; }

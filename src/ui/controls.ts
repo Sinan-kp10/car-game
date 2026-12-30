@@ -33,6 +33,7 @@ const groups: [string, Icon, [string, Action[] | string][]][] = [
       ["High / low range", ["range"]],
       ["Automatic / manual", ["manual"]],
       ["Recover", ["recover"]],
+      ["Front / rear winches", ["winches"]],
     ],
   ],
   [

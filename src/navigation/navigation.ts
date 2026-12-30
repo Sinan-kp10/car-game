@@ -34,6 +34,7 @@ export function navigation(
   close: () => void,
   signal: AbortSignal,
   notify: (message: string) => void,
+  teleport?: (point: Point) => Promise<void>,
 ) {
   const guide = new Guide();
   const mini = document.createElement("div");
@@ -137,6 +138,17 @@ export function navigation(
     draw(true);
   });
   action("Close map", X, close);
+  let godMode = false;
+  if (import.meta.env.DEV && teleport) {
+    const toggle = action("God Mode: OFF", LocateFixed, () => {
+      godMode = !godMode;
+      toggle.textContent = godMode ? "God Mode: ON" : "God Mode: OFF";
+      toggle.setAttribute("aria-pressed", String(godMode));
+      toggle.title = godMode ? "Click the map to teleport; drag to pan" : "Development-only vehicle teleportation";
+      draw(true);
+    });
+    toggle.setAttribute("aria-pressed", "false");
+  }
   function dimensions() {
     const width = full.clientWidth,
       height = full.clientHeight,
@@ -417,10 +429,24 @@ export function navigation(
       move({ x: drag.origin.x - dx / scale, z: drag.origin.z - dy / scale });
     }
   };
-  full.onpointerup = (e) => {
+  full.onpointerup = async (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     if (!drag.moved) {
-      const p = dimensions().point(e.offsetX, e.offsetY);
+      const rect = full.getBoundingClientRect();
+      const p = dimensions().point(
+        (e.clientX - rect.left) * full.clientWidth / rect.width,
+        (e.clientY - rect.top) * full.clientHeight / rect.height,
+      );
+      if (import.meta.env.DEV && godMode && teleport) {
+        drag = undefined;
+        if (full.hasPointerCapture(e.pointerId)) full.releasePointerCapture(e.pointerId);
+        panel.inert = true;
+        get("#destination").textContent = "Preparing teleport destination?";
+        try { await teleport(p); }
+        catch (error) { get("#destination").textContent = error instanceof Error ? error.message : "Teleport failed"; }
+        finally { panel.inert = false; }
+        return;
+      }
       if (
         p.x >= bounds.minX &&
         p.x <= bounds.maxX &&

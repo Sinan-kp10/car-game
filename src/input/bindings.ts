@@ -3,6 +3,7 @@ export const controls = {
   brake: "KeyS",
   left: "KeyA",
   right: "KeyD",
+  winches: "KeyB",
   parking: "Space",
   camera: "KeyV",
   manual: "KeyM",

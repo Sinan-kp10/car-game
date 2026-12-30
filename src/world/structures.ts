@@ -439,3 +439,12 @@ for (const [cx, cz, axis, logs] of logCrossings) {
     part("wood", lx, centerY, lz, dia, dia, 5.8, true, 0, ry, Math.PI / 2, true);
   }
 }
+
+// Independent recovery lane in the unused gap between the western and centre lanes of the Test Yard.
+export const recoveryPosts = [[267, 23.8, 289], [267, 23.8, 255], [267, 28.3, 232]];
+for (const [x,y,z] of recoveryPosts) {
+  part("iron", x, y - 0.35, z, 0.6, 1.8, 0.6);
+  part("amber", x, y + 0.3, z, 0.66, 0.2, 0.66, false);
+}
+part("cement", 267, 25.1, 239, 5, 0.4, 12, true, 0.38);
+part("cement", 267, 25.2, 227, 5, 4.4, 12);

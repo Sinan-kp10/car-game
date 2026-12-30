@@ -1,4 +1,8 @@
-import { puddleAt, surfaceMaps } from "./surfaces";
+import { tireParticles } from "./particles";
+import { atmosphere } from "./atmosphere";
+import { skyEnvironment } from "./environment";
+import { winchView } from "../ui/winch";
+import { materialDetail, surfaceMaps } from "./surfaces";
 import { mudSystem } from "../world/mud";
 import {
   rockSystem,
@@ -9,19 +13,11 @@ import { WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { ground, poolAt } from "../world/map";
+import { ground } from "../world/map";
 import { suv } from "../vehicle/suv";
 import type { Drive } from "../vehicle/drive";
 import { landscape } from "../world/world";
 const V = T.Vector3;
-const dustySurfaces = new Set([
-  "dirt",
-  "gravel",
-  "sand",
-  "grass",
-  "mud",
-  "deep",
-]);
 export function view(
   renderer: T.WebGLRenderer,
   d: Drive,
@@ -30,11 +26,13 @@ export function view(
   signal: AbortSignal,
   vehicleModel?: T.Object3D,
   hdrEnv?: T.DataTexture,
+  onWinchCursor = () => {},
 ) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(57, 1, 0.08, 5200),
     { car, update, finish, driver, configure } = suv(vehicleModel);
   scene.add(car);
+  const winches = winchView(scene, car, d, document.getElementById("hud")!, onWinchCursor);
   configure(d);
   const cabinFill = new T.PointLight(0xdce9ff, 0, 2.4, 2);
   cabinFill.position.set(-0.38, 0.98, -0.36);
@@ -91,10 +89,12 @@ export function view(
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.98;
   let envTex: T.Texture;
+  let hdrTarget: T.WebGLRenderTarget | undefined;
   if (hdrEnv) {
     const pmrem = new T.PMREMGenerator(renderer);
     pmrem.compileEquirectangularShader();
-    envTex = pmrem.fromEquirectangular(hdrEnv).texture;
+    hdrTarget = pmrem.fromEquirectangular(hdrEnv);
+    envTex = hdrTarget.texture;
     hdrEnv.dispose();
     pmrem.dispose();
   } else {
@@ -163,14 +163,20 @@ export function view(
  vec3 nightSky=vec3(.012,.022,.055)*(1.-h*.72);
  nightSky+=vec3(.58,.68,.88)*pow(mDot,28.)*.24*(1.-cloud*.72);
  nightSky+=vec3(.92,.95,1.)*moonDisc*(.88+.12*fbm(n.xy*42.));
- gl_FragColor=vec4(mix(color,nightSky,dusk),1.);
+ vec3 litSky=mix(color,nightSky,dusk);
+ litSky=mix(litSky,vec3(.055,.065,.035)*(1.-dusk*.94),1.-smoothstep(-.18,.01,n.y));
+ gl_FragColor=vec4(litSky,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  }`,
     }),
   );
   scene.add(sky);
+  const environment = skyEnvironment(renderer, scene, sky, envTex);
+  const post = atmosphere(renderer, sun, car);
+  renderer.info.autoReset = false;
   const fog = (scene.fog = new T.FogExp2(0xffefd4, 0.006));
+  const waterEnv = { sunDir: new V(), sunColor: sun.color, night: 0, cloud: 0, fogColor: fog.color };
   const rain = new T.LineSegments(
     new T.BufferGeometry(),
     new T.LineBasicMaterial({
@@ -199,21 +205,12 @@ export function view(
   rad.addColorStop(1, "transparent");
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, 64, 64);
-  const dust = new T.SpriteMaterial({
-    map: new T.CanvasTexture(puff),
-    transparent: true,
-    depthWrite: false,
-  });
-  const particles = Array.from({ length: 92 }, () => {
-    const sprite = new T.Sprite(dust.clone());
-    sprite.visible = false;
-    scene.add(sprite);
-    return { sprite, life: 0, splash: false, v: new V() };
-  });
+  const dustMap = new T.CanvasTexture(puff);
+  const particles = tireParticles(scene, dustMap);
   const shadow = new T.Mesh(
     new T.PlaneGeometry(3.72, 7.3),
     new T.MeshBasicMaterial({
-      map: dust.map,
+      map: dustMap,
       color: 0x000000,
       transparent: true,
       depthWrite: false,
@@ -269,8 +266,7 @@ export function view(
     snap: true,
   };
   let heading = 0,
-    time = 0,
-    index = 0;
+    time = 0;
   let resolution = 1,
     budgetTime = 0,
     budgetFrames = 0;
@@ -294,6 +290,7 @@ export function view(
   }));
   function quality(q: number) {
     state.quality = q;
+    materialDetail.value = [.3,.7,1][q];
     resolution = 1;
     budgetTime = budgetFrames = 0;
     finish(q);
@@ -358,12 +355,19 @@ export function view(
     sunTone = new T.Color(),
     warmSun = new T.Color(0xffb477),
     moonSun = new T.Color(0xa3b4d0);
+  let shadowAge = 1;
+  const lastShadowPosition = new V(Infinity, Infinity, Infinity);
   function render(dt: number, alpha: number) {
+    renderer.info.reset();
     time += dt;
-    if (state.quality > 0) {
+    shadowAge += dt;
+    if (state.quality > 0 && (state.snap || shadowAge >= (state.quality === 2 ? 1/45 : 1/24) || lastShadowPosition.distanceToSquared(d.position) > 1)) {
       renderer.shadowMap.needsUpdate = true;
+      shadowAge = 0;
+      lastShadowPosition.copy(d.position);
     }
     update(d, alpha);
+    winches.update(dt);
     const p = car.position,
       q = state.quality,
       w = state.weather;
@@ -403,11 +407,14 @@ export function view(
     const lightOffZ = isDay ? 24 : -20;
     sky.material.uniforms.time.value = time;
     sky.material.uniforms.sunDir.value
-      .set(lightOffX, lightOffY, lightOffZ)
+      .set(horiz * 68, elev * 64, 24)
       .normalize();
     sky.material.uniforms.cloud.value +=
       ((w ? 1 : 0) - sky.material.uniforms.cloud.value) * blend;
     sky.position.copy(p);
+    environment.update(time, night, sky.material.uniforms.cloud.value, warm, q, sky.material.uniforms.sunDir.value);
+    skyLight.color.copy(skyTone.setHex(0xc8dcf5).lerp(moonSun, night).lerp(warmSun, warm * .12));
+    skyLight.groundColor.setHex(0x5c5243).multiplyScalar(1 - night * .65);
     fog.color.lerp(
       skyTone
         .setHex([0xdce6ef, 0xb8c4cc, 0x849198, 0xcfd6d4][w])
@@ -498,79 +505,6 @@ export function view(
         previous[j].copy(point);
       }
     }
-    if (Math.abs(d.speed) > 0.35 || d.wheels.some((w) => w.slip > 0.08))
-      for (const t of d.wheels) {
-        const soft = dustySurfaces.has(t.kind);
-        const wet =
-          t.kind === "water" ||
-          puddleAt(t.point.x, t.point.z, d.wet) > 0.12 ||
-          d.wet > 0.7;
-        const wheelSpeed = Math.abs(t.spin - t.previousSpin) * 0.483 * 120;
-        const waterDepth =
-          t.kind === "water"
-            ? Math.max(
-                0,
-                (poolAt(t.point.x, t.point.z)?.[2] ?? 0.084) - t.point.y,
-              )
-            : 0;
-        const waterLift =
-          Math.min(1, waterDepth * 3) * Math.min(1, wheelSpeed / 10);
-        const intensity = Math.min(
-          2,
-          (wheelSpeed + Math.abs(d.speed)) / 16 + t.slip * 2,
-        );
-        if (
-          !t.contact ||
-          (!soft && !wet) ||
-          Math.random() >
-            dt *
-              (4 + q * 4) *
-              intensity *
-              (t.kind === "water" ? Math.min(1, waterDepth * 6) : 1)
-        )
-          continue;
-        const a = particles[index++ % particles.length],
-          s = a.sprite,
-          water = wet;
-        a.life = 1;
-        a.splash = water || t.kind === "deep" || t.kind === "mud";
-        s.visible = true;
-        s.position.copy(t.point);
-        if (waterDepth > 0) s.position.y += waterDepth;
-        s.material.color.setHex(
-          t.kind === "deep"
-            ? 0x3b2110
-            : t.kind === "mud"
-              ? 0x532e17
-              : water
-                ? 0xb6b8a7
-                : t.kind === "rock"
-                  ? 0x9c968b
-                  : 0xd5ab7b,
-        );
-        a.v.set(
-          Math.random() - 0.5,
-          water
-            ? 0.5 + waterLift * 1.9
-            : t.kind === "deep"
-              ? 2.2
-              : t.kind === "rock"
-                ? 1.4
-                : 1,
-          Math.random() - 0.5,
-        );
-      }
-    for (const a of particles)
-      if (a.life > 0) {
-        a.life = Math.max(0, a.life - dt * (a.splash ? 2.1 : 1.3));
-        a.sprite.visible = a.life > 0;
-        a.sprite.material.opacity = 0.59 * a.life * (1 - night * 0.75);
-        a.sprite.scale.setScalar(
-          a.splash ? 0.065 + (1 - a.life) * 0.18 : 0.21 + (1 - a.life) * 1.25,
-        );
-        a.sprite.position.addScaledVector(a.v, dt);
-        a.v.y -= dt * (a.splash ? 7 : 2);
-      }
     shadow.visible = q === 0 && d.wheels.some((w) => w.contact);
     shadow.position.set(p.x, ground(p.x, p.z) + 0.018, p.z);
     shadow.rotation.set(
@@ -588,13 +522,10 @@ export function view(
     }
     const lv = d.body.linvel();
     stream.step(p, [500, 720, 1100][q], lv.x, lv.z);
-    land(p, q, d.wet, time, night, {
-      sunDir: sky.material.uniforms.sunDir.value,
-      sunColor: sun.color,
-      night,
-      cloud: sky.material.uniforms.cloud.value,
-      fogColor: fog.color,
-    });
+    waterEnv.sunDir.set(lightOffX, lightOffY, lightOffZ).normalize();
+    waterEnv.night = night;
+    waterEnv.cloud = sky.material.uniforms.cloud.value;
+    land(p, q, d.wet, time, night, waterEnv);
     rockWet.value = d.wet;
     rocks.sync(p);
     mud.update(d, dt, d.wet);
@@ -675,9 +606,18 @@ export function view(
     }
     lastSpeed = d.speed;
     state.snap = false;
-    renderer.render(scene, camera);
+    camera.updateMatrixWorld();
+    particles.update(dt, d, q, night, camera);
+    land.water.reflect(renderer, scene, camera, q, time);
+    post.render(scene, camera, q, fog, warm);
   }
   function dispose() {
+    winches.dispose();
+    post.dispose();
+    particles.dispose();
+    environment.dispose();
+    land.water.dispose();
+    hdrTarget?.dispose();
     const resources = new Set<{ dispose(): void }>([earth, plants, envTex]);
     scene.traverse((obj) => {
       if (obj instanceof T.InstancedMesh || obj instanceof T.BatchedMesh)
@@ -706,6 +646,9 @@ export function view(
   }
   return {
     render,
+    ...(import.meta.env.DEV ? {
+      prepareTeleport: (point: T.Vector3) => stream.warm(point, 180, () => {}),
+    } : {}),
     async prepare(progress: (done: number, total: number) => void) {
       await stream.warm(d.position, [500, 720, 1100][state.quality], progress);
       render(0, 1);
@@ -731,13 +674,11 @@ export function view(
     state,
     quality,
     base,
+    winches,
     dispose,
     restart() {
       mark = marks.count = 0;
-      for (const a of particles) {
-        a.sprite.visible = false;
-        a.life = 0;
-      }
+      particles.reset();
       for (const v of previous) v.setScalar(0);
     },
     visible: () => scene.children.reduce((n, o) => n + Number(o.visible), 0),
