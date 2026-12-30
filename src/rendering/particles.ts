@@ -1,7 +1,10 @@
 import * as T from "three";
 import type { Drive } from "../vehicle/drive";
 import { ground, poolAt } from "../world/map";
+import { waterLevelAt } from "../world/water-network";
 import { puddleAt } from "./surfaces";
+
+const SOFT_KINDS = new Set(["sand", "dirt", "grass", "gravel", "rock"]);
 
 // One instanced draw, fixed storage, and per-wheel emission credit independent
 // of display refresh. Dust drifts; water spray and mud clods are ballistic.
@@ -46,13 +49,13 @@ export function tireParticles(scene:T.Scene,map:T.Texture) {
         const w=d.wheels[i];if(!w.contact || w.point.distanceToSquared(camera.position)>45*45){credit[i]=0;continue;}
         const mud=w.kind==='mud'||w.kind==='deep';
         const water=!mud&&(w.kind==='water'||(d.wet>.3 && puddleAt(w.point.x,w.point.z,d.wet)>.4));
-        const soft=mud||['sand','dirt','grass','gravel','rock'].includes(w.kind);
+        const soft=mud||SOFT_KINDS.has(w.kind);
         if(!water&&!soft)continue;
         const speed=Math.abs(w.spin-w.previousSpin)*.483*120+Math.abs(d.speed);
         const intensity=Math.min(2,speed/12+w.slip*1.5);
         const rate=(water?10:mud?8:6)*[.35,.65,1][q]*intensity*(water||mud?1:1-d.wet*.9);
         credit[i]=Math.min(4,credit[i]+dt*rate);
-        while(credit[i]>=1){credit[i]--;emit(w.point.x,water?Math.max(w.point.y,poolAt(w.point.x,w.point.z)?.[2]??.084):w.point.y,w.point.z,mud?2:water?1:0,speed,heading,budget);}
+        while(credit[i]>=1){credit[i]--;emit(w.point.x,water?Math.max(w.point.y,poolAt(w.point.x,w.point.z)?.[2]??waterLevelAt(w.point.x,w.point.z)):w.point.y,w.point.z,mud?2:water?1:0,speed,heading,budget);}
       }
       rainCredit=Math.min(3,rainCredit+dt*d.raining*[0,6,12][q]);
       while(rainCredit>=1){rainCredit--;const x=d.position.x+(Math.random()-.5)*22,z=d.position.z+(Math.random()-.5)*22;

@@ -1,11 +1,21 @@
 import { valleyHeight, paved, concreteBend } from "./valley.ts";
 import {
+  WATER_Y,
+  mainStreamZ,
+  sampleWaterNetwork,
+  driveableLakes,
+  driveableLakeNorm,
+  driveableLakeAt,
+  inWaterNetworkCorridor,
+} from "./water-network.ts";
+import {
   roads,
   nearest,
   park,
   mudAnnex,
   rockAnnex,
   bridges,
+  trailBridges,
   highlandSummit,
 } from "./network.ts";
 export { roads };
@@ -24,13 +34,7 @@ function legacy(x: number, z: number) {
     dist = Math.hypot(d[r], max(0, abs(z) - 346));
   return { r, dist, width: [3.9, 3.2, 2.7][r] };
 }
-export function stream(x: number) {
-  return (
-    (5 * sin(x / 21) + 4 * sin(x / 13)) *
-    smooth(abs(x), 6, 40) *
-    (0.18 + 0.82 * smooth(abs(x - 210), 14, 61) * smooth(abs(x + 226), 12, 49))
-  );
-}
+export const stream = mainStreamZ;
 export const pools = [
   [0, -568, nearest(0, -568)!.y + 0.02],
   [25, -568, nearest(25, -568)!.y + 0.04],
@@ -51,8 +55,14 @@ export function poolAt(x: number, z: number) {
   if (mudBedAt(x, z)) return undefined;
   return pools.find(
     ([a, b]) =>
-      abs(b - z) < 3.4 && ((x - a) / 2.3) ** 2 + ((z - b) / 3.4) ** 2 < 1,
+      abs(b - z) < 4.5 && abs(a - x) < 3.3 && poolRadius(x, z, a, b) < 1,
   );
+}
+export function poolRadius(x: number, z: number, a: number, b: number) {
+  const dx = (x - a) / (2.1 * (.82 + .23 * sin(a) ** 2)),
+    dz = (z - b) / (3.1 * (.86 + .22 * cos(b) ** 2));
+  const angle = Math.atan2(dz, dx);
+  return Math.hypot(dx, dz) / (1 + .13 * sin(angle * 3 + a) + .08 * cos(angle * 5 + b));
 }
 export type MudBedDef = {
   name: string;
@@ -164,9 +174,14 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
         near.road.name === "Highland Pass"
           ? 0.055 * sin(x * 0.8) * sin(z * 0.9)
           : 0.02 * sin(x);
-      h +=
-        (near.y + rough - h) *
-        (1 - smooth(near.dist, near.road.width + passing, 15));
+      const shoulder = near.road.width + passing;
+      const reach = 25 + 11 * sin(x * .021 + z * .017) ** 2;
+      const transition = smooth(near.dist, shoulder, reach);
+      // Keep the surveyed driving surface intact, but break the uniform
+      // fifteen-metre trench walls into wider, irregular rocky shoulders.
+      h = near.y + rough + (h - near.y - rough) * transition;
+      h += (2.4 * sin(x * .39 + sin(z * .17)) * cos(z * .31) +
+        1.3 * sin(x * .83 - z * .47)) * smooth(near.dist, shoulder + 1.5, shoulder + 6);
     }
     const pad = max(
       abs(x - highlandSummit.x) - 21,
@@ -184,7 +199,7 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
     }
     for (const [px, pz, py] of pools)
       if (pz < -448) {
-        const r = Math.hypot((x - px) / 2.1, (z - pz) / 3.1);
+        const r = poolRadius(x, z, px, pz);
         if (r < 1.6)
           h += (py - 0.135 + 0.245 * r * r - h) * (1 - smooth(r, 0.78, 1.6));
       }
@@ -226,7 +241,7 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
           : 0));
   for (const [X, Z, H] of pools)
     if (abs(z - Z) < 6 && abs(x - X) < 5) {
-      const a = Math.hypot((x - X) / 2.1, (z - Z) / 3.1);
+      const a = poolRadius(x, z, X, Z);
       level += (H - 0.135 + 0.245 * a * a - level) * (1 - smooth(a, 0.78, 1.6));
     }
   if (near) {
@@ -240,6 +255,66 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
     if (road.type === "grass") relief += 0.085 * sin(along);
     const graded = y + relief;
     level += (graded - level) * fade;
+  }
+  // Carve interconnected tributary rivers, streams, and Mirror Lake at WATER_Y.
+  // Fade carving out around mud beds, annexes, bridges, and spawn so nothing is flooded or trapped.
+  if (
+    !(park(x, z, 20) || mudAnnex(x, z, 16) || rockAnnex(x, z, 20)) &&
+    !(z > 305 && abs(x) < 18) &&
+    !mudBedAt(x, z)
+  ) {
+    const wn = sampleWaterNetwork(x, z);
+    if (wn.weight > 0) {
+      let protect = 1;
+      for (const b of mudBeds) {
+        const mx = abs(x - b.x) - b.w * 0.5;
+        const mz = abs(z - b.z) - b.l * 0.5;
+        const md = max(mx, mz);
+        if (md < 6) protect = min(protect, smooth(md, 0.5, 6));
+      }
+      for (const br of bridges) {
+        const bd = max(abs(x - br.x) - 10, abs(z) - 14);
+        if (bd < 6) protect = min(protect, smooth(bd, 0, 6));
+      }
+      // Smooth transition prevents binary vertical cliff walls where riverbanks meet trails.
+      const roadFade =
+        smooth(d, w + 2, w + 18) *
+        (near ? smooth(near.dist, near.road.width + 2, near.road.width + 18) : 1);
+      const channelKeep = smooth(wn.inChannel, 0.0, 0.45);
+      protect *= channelKeep + (1 - channelKeep) * roadFade;
+      if (protect > 0) {
+        // Keep road/trail water crossings shallow (0.24–0.38 m) and fully traversable.
+        const onRoad =
+          d < w + 2.5 || (!!near && near.dist < near.road.width + 2.5);
+        const fordFloor = WATER_Y - 0.36;
+        const target = onRoad ? max(wn.bedY, fordFloor) : wn.bedY;
+        const blend = wn.weight * protect;
+        // Blend smoothly down into the valley channel without building dams above surrounding banks.
+        if (target < level || wn.inChannel > 0.2)
+          level += (target - level) * blend;
+      }
+    }
+  }
+  // Carve accessible elevated driveable lakes directly at trail elevation with contained gentle rims.
+  for (let li = 0; li < driveableLakes.length; li++) {
+    const lk = driveableLakes[li];
+    if (abs(x - lk.x) > lk.rx * 2.4 || abs(z - lk.z) > lk.rz * 2.4) continue;
+    const r = driveableLakeNorm(x, z, lk);
+    if (r >= 2.2) continue;
+    // Keep road crossing paths shallow (0.24–0.34 m) and rocky/muddy, deeper off-trail coves up to maxDepth.
+    const onTrail =
+      (!!near && near.dist < near.road.width + 2.8) || d < w + 2.8;
+    const depth = onTrail
+      ? min(lk.maxDepth, 0.32)
+      : lk.maxDepth * (1 - 0.55 * r * r);
+    const rim = 0.38;
+    const target =
+      r < 1
+        ? lk.waterY - depth * (1 - smooth(r, 0.62, 1.0)) + 0.08 * smooth(r, 0.85, 1.0)
+        : lk.waterY + rim * smooth(r, 1.0, 1.48);
+    const rimFade = r < 1 ? 1 : smooth(d, w + 1.5, w + 10);
+    const blend = (1 - smooth(r, 1.48, 2.2)) * rimFade;
+    level += (target - level) * blend;
   }
   if (park(x, z, 17)) {
     const a = max(abs(x - 278) - 35, abs(z - 256) - 55);
@@ -313,12 +388,53 @@ export function surfaceGround(x: number, z: number, near = nearest(x, z)) {
 }
 // Rigid Rapier terrain height lowers beneath deformable mud beds so tires physically sink.
 export function ground(x: number, z: number, near = nearest(x, z)) {
-  const base = surfaceGround(x, z, near);
+  let base = surfaceGround(x, z, near);
   const hit = mudBedAt(x, z);
+  if (!hit && z > -320 && z < 310 && abs(z) > 32 && !park(x, z, 17)) {
+    const road = legacy(x, z);
+    if (road.dist < road.width) {
+      const rut = Math.exp(-(((road.dist - .96) / .42) ** 2));
+      base -= .075 * rut * (.65 + .35 * sin(z * .27) ** 2);
+    }
+  }
+  if (!hit) for (const [px, pz, py, rural] of pools) {
+    if (abs(x - px) > 7 || abs(z - pz) > 9) continue;
+    const radius = poolRadius(x, z, px, pz);
+    const depth = rural ? .14 + .09 * sin(px + pz) ** 2 : .135;
+    // Complete the basin rim after road grading, which previously flattened
+    // several pools into open slopes and left floating rectangular water.
+    const basin = py - depth + (depth + .12) * Math.min(radius * radius, 1.25);
+    base += (basin - base) * (1 - smooth(radius, 1.45, 2.1));
+  }
   return hit ? base - hit.depth : base;
+}
+// Height on the same triangular grid used by terrain rendering and Rapier.
+// Shorelines must intersect these triangles, not the unsampled analytic surface.
+export function terrainHeight(x: number, z: number) {
+  const ix = Math.floor((x + size / 2) / step), iz = Math.floor((z + size / 2) / step);
+  const x0 = ix * step - size / 2, z0 = iz * step - size / 2;
+  const fx = (x - x0) / step, fz = (z - z0) / step;
+  const a = ground(x0, z0), b = ground(x0 + step, z0), c = ground(x0, z0 + step);
+  if (fx + fz <= 1) return a + (b - a) * fx + (c - a) * fz;
+  const d = ground(x0 + step, z0 + step);
+  return d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
 }
 export const bridge = (x: number, z: number) =>
   abs(z) < 9 && bridges.some((b) => abs(x - b.x) < b.width);
+function onTrailBridge(x: number, z: number, y: number) {
+  for (const tb of trailBridges) {
+    const dx = tb.bx - tb.ax,
+      dz = tb.bz - tb.az;
+    const len2 = dx * dx + dz * dz;
+    const t = ((x - tb.ax) * dx + (z - tb.az) * dz) / len2;
+    if (t < -0.18 || t > 1.18) continue;
+    const px = tb.ax + dx * clamp(t, 0, 1);
+    const pz = tb.az + dz * clamp(t, 0, 1);
+    const dist = Math.hypot(x - px, z - pz);
+    if (dist <= tb.width * 0.55 && y > 1.5) return true;
+  }
+  return false;
+}
 export function route(x: number, z: number, includeHighland = true) {
   const old = legacy(x, z),
     extra = nearest(x, z, includeHighland);
@@ -338,28 +454,49 @@ export function materials(x: number, z: number) {
   const stone = r === 2 ? smooth(cos(z * 0.14), 0.1, 0.92) : 0;
   const kind = r >= 3 ? nearest(x, z)?.road.type : undefined;
   const mask = 1 - grass;
+  const wn = bed ? undefined : sampleWaterNetwork(x, z);
+  const bankFactor = wn ? wn.bank : 0;
+  const mainBank =
+    !bed && abs(z) < 28
+      ? (1 - smooth(abs(z - stream(x)), 6, 15)) * smooth(abs(z - stream(x)), 1.5, 6.5)
+      : 0;
+  let lakeShore = 0;
+  if (!bed) {
+    for (let li = 0; li < driveableLakes.length; li++) {
+      const lk = driveableLakes[li];
+      if (abs(x - lk.x) > lk.rx * 1.8 || abs(z - lk.z) > lk.rz * 1.8) continue;
+      const r = driveableLakeNorm(x, z, lk);
+      if (r < 1.65)
+        lakeShore = max(
+          lakeShore,
+          smooth(r, 0.5, 0.98) * (1 - smooth(r, 1.08, 1.62)),
+        );
+    }
+  }
+  const shore = max(bankFactor, mainBank, lakeShore);
   return {
     grass: bed
       ? 0
       : inRockAnnex
         ? 0.12
-        : kind === "grass"
-          ? 0.62 + 0.38 * grass
-          : grass,
-    mud: bed ? bed.weight : 0,
+        : (kind === "grass" ? 0.62 + 0.38 * grass : grass) * (1 - shore * 0.82),
+    mud: bed ? bed.weight : shore * 0.36,
     stone: bed
       ? 0
-      : inRockAnnex
-        ? 0.62
-        : kind === "rock"
-          ? mask
-          : kind === "gravel"
-            ? 0.55 * mask
-            : kind === "concrete"
-              ? 0.85 * mask
-              : stone,
+      : max(
+          inRockAnnex
+            ? 0.62
+            : kind === "rock"
+              ? mask
+              : kind === "gravel"
+                ? 0.55 * mask
+                : kind === "concrete"
+                  ? 0.85 * mask
+                  : stone,
+          shore * (0.28 + 0.22 * sin(x * 0.5 + z * 0.4) ** 2),
+        ),
     d,
-    sand: kind === "sand" ? mask : 0,
+    sand: max(kind === "sand" ? mask : 0, shore * 0.62),
   };
 }
 export function surface(x: number, z: number, y: number) {
@@ -374,10 +511,17 @@ export function surface(x: number, z: number, y: number) {
     if (z >= 448) return e && e.d < e.width + 2 ? "gravel" : "grass";
   }
   if (bridge(x, z) && y > 1) return x > 300 ? "concrete" : "wood";
+  if (onTrailBridge(x, z, y)) return "wood";
   const bed = mudBedAt(x, z);
   if (bed && bed.weight > 0.35) return "deep";
   if (bed) return "mud";
-  if (y < 0.1 || (poolAt(x, z) && y < poolAt(x, z)![2])) return "water";
+  const elevLake = driveableLakeAt(x, z);
+  if (
+    (y < 0.1 && inWaterNetworkCorridor(x, z)) ||
+    (elevLake && y < elevLake.waterY + 0.02) ||
+    (poolAt(x, z) && y < poolAt(x, z)![2])
+  )
+    return "water";
   if (park(x, z, 0) && y > 23.015)
     return abs(x - 300) < 4 ? "wood" : "concrete";
   const near = nearest(x, z);
@@ -407,4 +551,12 @@ export function mountainElevations() {
         mountainNorth + j * step,
       );
   return h;
+}
+
+// Permanent shallow wheel-track pools, outside the test yard and mud challenges.
+// Heights are surveyed before each basin is carved; physics and visuals share ground().
+for (const z of [268, 244, 146, 102, -112, -152, -238, -286]) {
+  const x = roads(z)[0] + (sin(z) > 0 ? .95 : -.95);
+  if (!mudBedAt(x, z) && !pools.some(([a, b]) => Math.hypot(x - a, z - b) < 12))
+    pools.push([x, z, surfaceGround(x, z) + .025, 1]);
 }

@@ -39,6 +39,20 @@ export const bridges = [
   { x: -318, width: 1.93 },
   { x: 324, width: 2.4 },
 ];
+// Rustic rail-less wooden log/plank bridges reconnecting trails across the expanded river network.
+export type TrailBridge = {
+  name: string;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  width: number;
+};
+export const trailBridges: TrailBridge[] = [
+  { name: "West Traverse", ax: -123.28, az: 67.33, bx: -110.52, bz: 58.14, width: 3.9 },
+  { name: "Floodplain", ax: 113.59, az: -70.54, bx: 129.12, bz: -77.89, width: 4.0 },
+  { name: "Boulder Pass", ax: 38.62, az: -87.58, bx: 49.77, bz: -82.69, width: 3.9 },
+];
 function trail(
   name: string,
   type: Ground,
@@ -183,6 +197,21 @@ trail(
   joint(0, 160, 18),
   [58, 138, 17],
   joint(2, 160, 24),
+);
+// Accessible lakeside entry/exit loop linking Floodplain and Sand Flats directly onto Mirror Lake's west beach.
+trail(
+  "Mirror Lake Track",
+  "sand",
+  3.6,
+  1,
+  [108.0, 24.0, 5.0],
+  [121, 44, 2.4],
+  [126, 62, 0.45],
+  [132, 74, -0.16],
+  [122, 88, 1.4],
+  [100, 104, 6.2],
+  [79, 121, 11.4],
+  [64.2, 138.8, 17.5],
 );
 trail(
   "Floodplain",

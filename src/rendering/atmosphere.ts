@@ -111,8 +111,9 @@ export function atmosphere(renderer: T.WebGLRenderer, sun: T.DirectionalLight, c
         sceneTarget.samples=2;
         effectsTarget=new T.WebGLRenderTarget(Math.ceil(size.x*scale),Math.ceil(size.y*scale),{type:T.HalfFloatType,depthBuffer:false});
       }
-      if(sceneTarget.width!==size.x || sceneTarget.height!==size.y)sceneTarget.setSize(size.x,size.y);
-      effectsTarget!.setSize(Math.ceil(size.x*scale),Math.ceil(size.y*scale));
+      const ew = Math.ceil(size.x * scale), eh = Math.ceil(size.y * scale);
+      if (sceneTarget.width !== size.x || sceneTarget.height !== size.y) sceneTarget.setSize(size.x, size.y);
+      if (effectsTarget!.width !== ew || effectsTarget!.height !== eh) effectsTarget!.setSize(ew, eh);
       uniforms.sceneColor.value=sceneTarget.texture;uniforms.sceneDepth.value=sceneTarget.depthTexture;
       uniforms.effects.value=effectsTarget!.texture;uniforms.quality.value=q;
       uniforms.pixels.value.copy(size);uniforms.effectPixels.value.set(effectsTarget!.width,effectsTarget!.height);

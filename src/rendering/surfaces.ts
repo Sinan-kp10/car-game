@@ -9,7 +9,7 @@ export const surfaceMaps: Record<string, T.Texture> = {};
 export async function loadSurfaceMaps() {
   const loader = new T.TextureLoader();
   await Promise.all(
-    ["asphalt", "concrete_wall_006", "forest_ground_04"].flatMap((asset) =>
+    ["concrete_wall_006", "forest_ground_04"].flatMap((asset) =>
       ["Diffuse", "nor_gl", "Rough", "AO"].map(async (name) => {
         const texture = await loader.loadAsync(
           `./assets/pbr/${asset}-${name}.jpg`,
@@ -18,7 +18,7 @@ export async function loadSurfaceMaps() {
         texture.colorSpace =
           name === "Diffuse" ? T.SRGBColorSpace : T.NoColorSpace;
         texture.anisotropy = 4;
-        surfaceMaps[asset === "asphalt" ? name : `${asset}-${name}`] = texture;
+        surfaceMaps[`${asset}-${name}`] = texture;
       }),
     ),
   );
@@ -64,8 +64,9 @@ export function texturedDetail(
         detailUV/=${metres.toFixed(2)};
         float detailFade=detailStrength*(1.-smoothstep(18.,100.,length(vViewPosition)));
         vec3 detailColor=texture2D(detailDiffuse,detailUV).rgb;
-        diffuseColor.rgb*=mix(vec3(1.),clamp(detailColor*2.,vec3(.25),vec3(1.4)),${amount.toFixed(2)}*(.4+.6*detailFade));
-        diffuseColor.rgb*=mix(1.,texture2D(detailAO,detailUV).r,${(amount * 0.3).toFixed(2)});`,
+        float detailSurface=${asset === "forest_ground_04" ? "smoothstep(.45,.85,worldN.y)" : "1."};
+        diffuseColor.rgb*=mix(vec3(1.),clamp(detailColor*2.,vec3(.25),vec3(1.4)),${amount.toFixed(2)}*(.4+.6*detailFade)*detailSurface);
+        diffuseColor.rgb*=mix(1.,texture2D(detailAO,detailUV).r,${(amount * 0.3).toFixed(2)}*detailSurface);`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
@@ -100,75 +101,4 @@ export function puddleAt(x: number, z: number, wet: number) {
     T.MathUtils.smoothstep(basin, 0.32, 0.7) *
     T.MathUtils.smoothstep(wet, 0.35, 0.95);
   return Math.max(permanent, rain);
-}
-
-export function roadFinish() {
-  const wetness = { value: 0 },
-    time = { value: 0 },
-    detail = { value: 1 };
-  const material = new T.MeshStandardMaterial({
-    vertexColors: true,
-    side: T.DoubleSide,
-  });
-  material.name = "weathered-road";
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, {
-      roadAlbedo: { value: surfaceMaps.Diffuse },
-      roadNormal: { value: surfaceMaps.nor_gl },
-      roadRough: { value: surfaceMaps.Rough },
-      roadAO: { value: surfaceMaps.AO },
-      wetness,
-      roadTime: time,
-      roadDetail: detail,
-    });
-    shader.vertexShader =
-      "varying vec3 roadPoint;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\nroadPoint=position;",
-      );
-    shader.fragmentShader =
-      `varying vec3 roadPoint;
-      uniform sampler2D roadAlbedo,roadNormal,roadRough,roadAO;
-      uniform float wetness,roadTime,roadDetail;\n` +
-      shader.fragmentShader
-        .replace(
-          "#include <color_fragment>",
-          `#include <color_fragment>
-        vec2 roadUV=roadPoint.xz/3.;
-        float basin=(sin(roadPoint.x*.73+sin(roadPoint.z*.19))*sin(roadPoint.z*.51+cos(roadPoint.x*.31))+.35*sin(roadPoint.x*1.73+roadPoint.z*.93)+.18*cos(roadPoint.z*2.11-roadPoint.x*.57))/1.53;
-        float permPuddle=smoothstep(.58,.82,basin)*.85;
-        float rainPuddle=smoothstep(.32,.7,basin)*smoothstep(.35,.95,wetness);
-        float puddle=max(permPuddle,rainPuddle);
-        vec3 aggregate=texture2D(roadAlbedo,roadUV).rgb;
-        float macro=.94+.06*sin(roadPoint.x*.17+cos(roadPoint.z*.13));
-        diffuseColor.rgb*=mix(vec3(.72),aggregate*2.7,.68)*macro;
-        diffuseColor.rgb*=mix(1.,.68,wetness)*mix(1.,.95,puddle);
-        diffuseColor.rgb*=mix(.8,1.,texture2D(roadAO,roadUV).r);`,
-        )
-        .replace(
-          "#include <roughnessmap_fragment>",
-          `#include <roughnessmap_fragment>
-        roughnessFactor=mix(clamp(texture2D(roadRough,roadUV).g,.67,.98),.47,wetness);
-        roughnessFactor=mix(roughnessFactor,.2,puddle);`,
-        )
-        .replace(
-          "#include <normal_fragment_maps>",
-          `#include <normal_fragment_maps>
-        vec3 grain=texture2D(roadNormal,roadUV).xyz*2.-1.;
-        vec3 tangent=normalize((viewMatrix*vec4(1.,0.,0.,0.)).xyz);
-        vec3 bitangent=normalize((viewMatrix*vec4(0.,0.,1.,0.)).xyz);
-        float ripple=sin(length(fract(roadPoint.xz*2.)-.5)*38.-roadTime*9.)*.0025*wetness*roadDetail;
-        normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*.22*(1.-puddle)+
-          (tangent+bitangent)*ripple*puddle);`,
-        );
-  };
-  return {
-    material,
-    update(wet: number, t: number, q: number) {
-      wetness.value = wet;
-      time.value = t;
-      detail.value = q > 0 ? 1 : 0;
-    },
-  };
 }

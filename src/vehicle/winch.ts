@@ -9,6 +9,7 @@ export type Anchor = {
 };
 export const winchRange = 10,
   winchCapacity = 42000;
+export type WinchReason = "" | "range" | "too-close" | "angle" | "blocked";
 export class Winches {
   anchors: Anchor[] = [];
   private cells = new Map<string, Anchor[]>();
@@ -40,6 +41,13 @@ export class Winches {
         Math.abs(anchor.point.z - z) < 0.01
       )
         anchor.visuals.push({ object, instance });
+  }
+  unbindVisual(object: Mesh) {
+    for (const anchor of this.anchors) {
+      for (let i = anchor.visuals.length - 1; i >= 0; i--) {
+        if (anchor.visuals[i].object === object) anchor.visuals.splice(i, 1);
+      }
+    }
   }
   get active() {
     return this.cables.findIndex((c) => c.anchor !== null);
@@ -103,25 +111,73 @@ export class Winches {
       .applyQuaternion(this.rotation.copy(this.body.rotation()))
       .add(this.body.translation());
   }
-  valid(index: number, anchor: Anchor) {
+  /** True if a genuine physical obstruction blocks [origin -> anchor.point]. Ignores own body,
+   *  the target anchor's own collider, and tiny bumper/ground self-grazes (e.g. overturned). */
+  obstructed(origin: Vector3, anchor: Anchor, excludeAnchor = true) {
+    this.direction.subVectors(anchor.point, origin);
+    const distance = this.direction.length();
+    if (distance <= 0.01) return false;
+    this.direction.multiplyScalar(1 / distance);
+    const maxToi = Math.max(0, distance - Math.min(anchor.radius, 0.45) - 0.12);
+    if (maxToi <= 0.01) return false;
+    let startOffset = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const rem = maxToi - startOffset;
+      if (rem <= 0.01) return false;
+      this.ray.origin.x = origin.x + this.direction.x * startOffset;
+      this.ray.origin.y = origin.y + this.direction.y * startOffset;
+      this.ray.origin.z = origin.z + this.direction.z * startOffset;
+      Object.assign(this.ray.dir, this.direction);
+      const hit = this.world.castRay(
+        this.ray,
+        rem,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        this.body,
+      );
+      if (!hit) return false;
+      const absToi = startOffset + hit.timeOfImpact;
+      const col = hit.collider;
+      const shape = col.shapeType();
+      // Allow a buried bumper (e.g. overturned on dirt/mud) to exit a thin ground graze on attempt 0.
+      if (attempt === 0 && shape === R.ShapeType.HeightField && absToi < 0.28) {
+        startOffset = absToi + 0.08;
+        continue;
+      }
+      // Ignore the anchor's own collider (elongated boulders, rocks, logs whose hull extends past anchor.radius).
+      if (excludeAnchor && shape !== R.ShapeType.HeightField) {
+        const ct = col.translation();
+        const horiz = Math.hypot(ct.x - anchor.point.x, ct.z - anchor.point.z);
+        const vert = Math.abs(ct.y - anchor.point.y);
+        if (horiz <= Math.max(0.7, anchor.radius * 0.65) && vert <= 3.5)
+          return false;
+        // Nearby terrain slope right at the anchor's base shouldn't trigger false blockage.
+        if (anchor.name === "Embedded log" && horiz <= 3.1 && vert <= 0.8)
+          return false;
+      }
+      // Ignore grazing the heightfield right under the anchor base.
+      if (shape === R.ShapeType.HeightField && distance - absToi <= anchor.radius + 0.4)
+        return false;
+      return true;
+    }
+    return false;
+  }
+  reason(index: number, anchor: Anchor): WinchReason {
     this.mount(index, this.point);
     this.direction.subVectors(anchor.point, this.point);
     const distance = this.direction.length();
-    if (distance < 1 || distance > winchRange) return false;
+    if (distance < 1) return "too-close";
+    if (distance > winchRange) return "range";
     this.direction.multiplyScalar(1 / distance);
     this.outward.set(0, 0, index ? 1 : -1).applyQuaternion(this.rotation);
-    if (this.direction.dot(this.outward) < 0) return false;
-    Object.assign(this.ray.origin, this.point);
-    Object.assign(this.ray.dir, this.direction);
-    return !this.world.castRay(
-      this.ray,
-      Math.max(0, distance - anchor.radius - 0.15),
-      true,
-      undefined,
-      undefined,
-      undefined,
-      this.body,
-    );
+    // Allow wider recovery angle (up to ~105° from bumper normal) for overturned/side-stuck vehicles.
+    if (this.direction.dot(this.outward) < -0.25) return "angle";
+    return this.obstructed(this.point, anchor) ? "blocked" : "";
+  }
+  valid(index: number, anchor: Anchor) {
+    return this.reason(index, anchor) === "";
   }
   attach(index: number, anchor: Anchor) {
     if (

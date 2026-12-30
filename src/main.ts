@@ -529,13 +529,17 @@ function showMenu(pause: boolean) {
     );
 }
 const frame = () => new Promise(requestAnimationFrame);
-function setProgress(pct: number, msg: string) {
-  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  load.querySelector("progress")!.value = clamped;
-  load.querySelector("div")!.textContent = `${msg} · ${clamped}%`;
+let shownProgress = 1;
+function setProgress(pct: number) {
+  const clamped = Math.max(shownProgress, Math.min(100, Math.round(pct)));
+  shownProgress = clamped;
+  const bar = load.querySelector("progress");
+  const pctEl = load.querySelector(".load-pct");
+  if (bar) bar.value = clamped;
+  if (pctEl) pctEl.textContent = `${clamped}%`;
 }
-async function stage(pct: number, msg: string) {
-  setProgress(pct, msg);
+async function stage(pct: number) {
+  setProgress(pct);
   await frame();
 }
 // Initial website loading: keep #boot visible until menu background, fonts, and UI are ready.
@@ -573,9 +577,16 @@ async function start() {
   busy = true;
   try {
     if (!game) {
+      shownProgress = 1;
       menu.inert = true;
+      load.classList.remove("fade-out");
       load.hidden = false;
-      await stage(5, "Initializing physics");
+      const bar = load.querySelector("progress");
+      const pctEl = load.querySelector(".load-pct");
+      if (bar) bar.value = 1;
+      if (pctEl) pctEl.textContent = "1%";
+      await frame();
+      await stage(6);
 
       await R.init();
       const canvas = document.createElement("canvas");
@@ -584,23 +595,34 @@ async function start() {
       renderer = new T.WebGLRenderer({ canvas, antialias: true });
       document.body.prepend(canvas);
       input(canvas);
-      await stage(20, "Loading forest, ground, and vehicle assets");
+      await stage(14);
+
       const loader = new T.TextureLoader();
       const gltfLoader = new GLTFLoader();
       const rgbeLoader = new RGBELoader();
+      let doneAssets = 0;
+      const totalAssets = 7;
+      const track = <V>(p: Promise<V>) =>
+        p.then((v) => {
+          doneAssets++;
+          setProgress(14 + Math.round((doneAssets / totalAssets) * 28));
+          return v;
+        });
       const [earth, plants, vehicleModel, hdrEnv] = await Promise.all([
-        loader.loadAsync("./assets/earth.png"),
-        loader.loadAsync("./assets/plants.png"),
-        gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb"),
-        rgbeLoader.loadAsync("./assets/env/sky_1k.hdr").catch(() => undefined),
-        loadSurfaceMaps(),
-        loadMudMaps(),
-        loadRockMaps(),
+        track(loader.loadAsync("./assets/earth.png")),
+        track(loader.loadAsync("./assets/plants.png")),
+        track(gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb")),
+        track(rgbeLoader.loadAsync("./assets/env/sky_1k.hdr").catch(() => undefined)),
+        track(loadSurfaceMaps()),
+        track(loadMudMaps()),
+        track(loadRockMaps()),
       ]);
       await document.fonts.ready;
-      await stage(35, "Generating the mountain trails");
+      await stage(46);
+
       d = new Drive();
-      await stage(50, "Building the forest and vehicle");
+      await stage(58);
+
       game = view(
         renderer,
         d,
@@ -611,6 +633,8 @@ async function start() {
         hdrEnv,
         syncCursor,
       );
+      await stage(70);
+
       const devTeleport = import.meta.env.DEV
         ? await import("./dev/god-mode")
         : undefined;
@@ -635,71 +659,132 @@ async function start() {
           } finally { teleporting = false; }
         } : undefined,
       );
+      // Apply graphics preset, weather, and exact time-of-day BEFORE warm-up so shaders & sky match frame 1.
       game.quality(prefs.quality === 0 ? autoQuality : prefs.quality - 1);
       syncWeather();
-      game.state.day = prefs.day;
-      await stage(55, "Preparing shaders");
+      syncDay(0);
+      await stage(74);
+
       await game.prepare((done, total) => {
-        setProgress(
-          55 + Math.round((done / Math.max(1, total)) * 30),
-          "Preparing shaders",
-        );
+        setProgress(74 + Math.round((done / Math.max(1, total)) * 20));
       });
-      for (let i = 0; i < 100; i++) d.tick(keys);
-      // Compile the cockpit and initialize the mirror target behind the loading screen.
+      await stage(95);
+
+      // Settle vehicle suspension & terrain collision completely before revealing the world.
+      for (let i = 0; i < 120; i++) d.tick(keys);
+      d.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      d.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      d.prev.copy(d.position);
+      d.oldQ.copy(d.rotation);
+
+      // Pre-compile both cockpit and exterior camera paths, shadows, water reflections, and post-processing.
       game.state.mode = 1;
+      game.state.snap = true;
       game.render(0.016, 1);
       game.state.mode = 0;
       game.state.snap = true;
       game.render(0.016, 1);
-      await stage(92, "Finishing cockpit and rendering checks");
+      await stage(99);
+
+      // Run GPU warm-up frames and finalize auto-quality BEFORE leaving the loading screen.
       const begin = performance.now();
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         game.render(0.016, 1);
         await frame();
       }
       if (
         !hasPrefs &&
         (renderer.capabilities.maxTextureSize < 8192 ||
-          performance.now() - begin > 115)
+          performance.now() - begin > 130)
       ) {
         autoQuality = 0;
         game.quality(0);
+        game.state.snap = true;
+        game.render(0.016, 1);
+        await frame();
       }
+      // Flush pending shadow/texture uploads behind the loading screen so frame 1 is stutter-free.
+      renderer.getContext().finish();
       save();
-      await stage(100, "Ready to drive");
+      cluster(d, true);
+      setProgress(100);
+      await frame();
     } else if (!paused) {
       recover(true);
       game.state.mode = 0;
       game.state.zoom = 1;
     }
     menu.inert = false;
-    menu.hidden = load.hidden = el("art").hidden = true;
-    renderer.domElement.focus({ preventScroll: true });
-    cluster(d, true);
+    menu.hidden = el("art").hidden = true;
     hud.hidden = false;
     playing = true;
     paused = false;
     busy = false;
     syncCursor();
+    renderer.domElement.focus({ preventScroll: true });
     last = performance.now();
     frames = elapsed = acc = 0;
     animation = requestAnimationFrame(loop);
+    if (!load.hidden) {
+      load.classList.add("fade-out");
+      setTimeout(() => {
+        if (playing) load.hidden = true;
+      }, 440);
+    }
   } catch (err) {
     console.error(err);
-    load.innerHTML = "<div></div><button>Retry</button>";
-    load.querySelector("div")!.textContent =
-      err instanceof Error ? err.message : "Could not load the local assets.";
-    load.querySelector("button")!.onclick = () => location.reload();
+    busy = false;
+    load.classList.remove("fade-out");
+    load.hidden = false;
+    load.innerHTML = '<div class="load-error"><div></div><button type="button">Retry</button></div>';
+    load.querySelector(".load-error div")!.textContent =
+      err instanceof Error ? err.message : "Could not load the game resources.";
+    load.querySelector(".load-error button")!.addEventListener("click", () => location.reload());
   }
 }
 let animation = 0,
   last = 0,
   acc = 0,
   frames = 0,
-  elapsed = 0;
+  elapsed = 0,
+  cpuSum = 0,
+  gpuSum = 0,
+  gpuFrames = 0,
+  gpuExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined = undefined,
+  gpuPending: WebGLQuery[] = [],
+  gpuActive = false;
+function pollGpuTimer(gl: WebGL2RenderingContext) {
+  if (gpuExt === undefined) {
+    gpuExt = gl.getExtension("EXT_disjoint_timer_query_webgl2") as typeof gpuExt;
+  }
+  if (!gpuExt) return false;
+  while (gpuPending.length) {
+    const q = gpuPending[0];
+    if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+    const disjoint = gl.getParameter(gpuExt.GPU_DISJOINT_EXT);
+    const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
+    gl.deleteQuery(q);
+    gpuPending.shift();
+    if (!disjoint && Number.isFinite(ns) && ns > 0) {
+      gpuSum += ns * 1e-6;
+      gpuFrames++;
+    }
+  }
+  return true;
+}
+function clearGpuQueries() {
+  const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
+  if (gl && gpuPending.length) {
+    for (const q of gpuPending) gl.deleteQuery(q);
+    gpuPending = [];
+  }
+  gpuActive = false;
+  cpuSum = gpuSum = gpuFrames = 0;
+}
 function loop(now: number) {
   if (!playing) return;
+  const monitor = debug || prefs.fps;
+  const cpuStart = debug ? performance.now() : 0;
   const raw = Math.max(0, (now - last) * 0.001),
     delta = Math.min(raw, 0.15);
   last = now;
@@ -730,7 +815,21 @@ function loop(now: number) {
     d.tick(keys);
     acc -= dt;
   }
+  const gl = debug ? (renderer.getContext() as WebGL2RenderingContext) : undefined;
+  let frameQuery: WebGLQuery | null = null;
+  if (gl && pollGpuTimer(gl) && gpuExt && !gpuActive && gpuPending.length < 4) {
+    frameQuery = gl.createQuery();
+    if (frameQuery) {
+      gl.beginQuery(gpuExt.TIME_ELAPSED_EXT, frameQuery);
+      gpuActive = true;
+    }
+  }
   game.render(delta, acc / dt);
+  if (gl && gpuExt && frameQuery && gpuActive) {
+    gl.endQuery(gpuExt.TIME_ELAPSED_EXT);
+    gpuPending.push(frameQuery);
+    gpuActive = false;
+  }
   audio?.mix(
     d,
     prefs.engine * 0.01,
@@ -742,40 +841,41 @@ function loop(now: number) {
   shifter.update();
   map.tick(now);
   trials.tick(d, delta);
+  if (!monitor) {
+    if (!stats.hidden) stats.hidden = true;
+    frames = elapsed = 0;
+    animation = requestAnimationFrame(loop);
+    return;
+  }
+  stats.hidden = false;
+  stats.classList.toggle("compact", !debug);
   frames++;
   elapsed += raw;
-  stats.hidden = !debug && !prefs.fps;
+  if (debug) cpuSum += performance.now() - cpuStart;
   if (elapsed > 0.48) {
-    const { render: r, memory: m } = renderer.info;
-    stats.textContent =
-      Math.round(frames / elapsed) +
-      " FPS" +
-      (debug
-        ? "   " +
-          ((elapsed * 1000) / frames).toFixed(1) +
-          " ms\n" +
-          r.calls +
-          " draws · " +
-          r.triangles +
-          " triangles\n" +
-          d.world.bodies.len() +
-          " bodies · " +
-          presets[prefs.quality] +
-          "\n" +
-          renderer.domElement.width +
-          " × " +
-          renderer.domElement.height +
-          "\n" +
-          m.geometries +
-          " geometries · " +
-          m.textures +
-          " textures · " +
-          game.visible() +
-          " visible roots · " +
-          d.world.colliders.len() +
-          " colliders"
-        : "");
-    frames = elapsed = 0;
+    const fps = Math.round(frames / elapsed);
+    if (!debug) {
+      stats.textContent = `${fps} FPS`;
+    } else {
+      const frameMs = (elapsed * 1000) / frames;
+      const cpuMs = cpuSum / frames;
+      const draws = renderer.info.render.calls;
+      const lines = [
+        `FPS      ${fps}`,
+        `Frame    ${frameMs.toFixed(1)} ms`,
+        `CPU      ${cpuMs.toFixed(1)} ms`,
+      ];
+      if (gpuFrames > 0)
+        lines.push(`GPU      ${(gpuSum / gpuFrames).toFixed(1)} ms`);
+      lines.push(`Draws    ${draws}`);
+      const mem = (
+        performance as Performance & { memory?: { usedJSHeapSize: number } }
+      ).memory;
+      if (mem?.usedJSHeapSize)
+        lines.push(`Memory   ${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB`);
+      stats.textContent = lines.join("\n");
+    }
+    frames = elapsed = cpuSum = gpuSum = gpuFrames = 0;
   }
   animation = requestAnimationFrame(loop);
 }
@@ -835,6 +935,8 @@ function activate(k: string) {
       debug = !debug;
       elapsed = 0;
       frames = 0;
+      clearGpuQueries();
+      stats.hidden = !debug && !prefs.fps;
       break;
   }
 }

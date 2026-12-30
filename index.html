@@ -79,7 +79,7 @@
           <div>EMBER RANGE<small>South Trailhead</small></div>
         </div>
         <div id="utilities">
-          <small>v1.7.0</small
+          <small>v1.9.0</small
           ><button aria-label="Mute sound" id="sound"></button
           ><button aria-label="Toggle fullscreen" id="full"></button>
         </div>
@@ -89,19 +89,19 @@
     <div id="hud" hidden></div>
     <pre hidden></pre>
     <div id="toast"></div>
-    <div id="load">
-      <small>EMBER RANGE / PREPARING YOUR DRIVE</small>
-      <strong>TRAILFORGE</strong>
-      <progress
-        aria-label="Loading progress"
-        value="0"
-        max="100"
-      ></progress>
-      <div role="status" aria-live="polite">Initializing · 0%</div>
-      <p>
-        Preparing local resources. Driving begins when the nearby world is
-        ready.
-      </p>
+    <div id="load" hidden>
+      <div class="load-panel">
+        <small>OFF-ROAD SIMULATOR</small>
+        <strong>TRAIL<span>FORGE</span></strong>
+        <div class="load-bar-wrap">
+          <progress
+            aria-label="Loading progress"
+            value="1"
+            max="100"
+          ></progress>
+          <span class="load-pct" role="status" aria-live="polite">1%</span>
+        </div>
+      </div>
     </div>
     <script type="module" src="./src/main.ts"></script>
   </body>
