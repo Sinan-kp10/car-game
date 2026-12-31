@@ -211,17 +211,20 @@ export function navigation(
         if (a < 8 || a > w - 8 || yPos < 8 || yPos > h - 8) continue;
         const fontSize = Math.round(item.size * unit);
         c.font = `700 ${fontSize}px "Barlow Condensed", sans-serif`;
-        const halfW = c.measureText(item.text).width * 0.5 + 7 * unit;
+        const rawW = c.measureText(item.text).width;
+        const halfW = rawW * 0.5 + 7 * unit;
         const halfH = fontSize * 0.58 + 3 * unit;
-        const box: [number, number, number, number] = [a - halfW, yPos - halfH, a + halfW, yPos + halfH];
+        const drawX = clamp(a, halfW + 2, w - halfW - 2);
+        const drawY = clamp(yPos, halfH + 2, h - halfH - 2);
+        const box: [number, number, number, number] = [drawX - halfW, drawY - halfH, drawX + halfW, drawY + halfH];
         if (placed.some(([x0, y0, x1, y1]) => box[0] < x1 && box[2] > x0 && box[1] < y1 && box[3] > y0))
           continue;
         placed.push(box);
         c.lineWidth = Math.max(2.5, 3.6 * unit);
         c.strokeStyle = "rgba(10, 15, 12, 0.92)";
-        c.strokeText(item.text, a, yPos);
+        c.strokeText(item.text, drawX, drawY);
         c.fillStyle = LABEL_COLOR;
-        c.fillText(item.text, a, yPos);
+        c.fillText(item.text, drawX, drawY);
       }
       c.restore();
     }
@@ -297,29 +300,48 @@ export function navigation(
       flushLabels();
     }
     if (big) {
-      if (zoom < 2.0) {
-        for (const [x, z, t] of [
-          [0, -712, "HIGHLAND PASS"],
-          [0, 30, "HIGHLAND FOREST"],
-          [260, 260, "TEST YARD"],
-        ] as const)
-          queueLabel(t, { x, z }, 100, 0, 19);
-      } else {
-        for (const [x, z, t] of landmarks)
-          queueLabel(t.toUpperCase(), { x, z }, 90, -11 * unit, 16);
-        for (const [wx, wz, t, prio] of [
-          [152, 72, "MIRROR LAKE", 82],
-          [-42, -155, "FERNWOOD POND", 80],
-          [46, 141, "WILLOW LAKE", 80],
-          [134, -58, "ALDER RIVER", 62],
-          [-136, -64, "PINE CREEK", 60],
-          [-104, 78, "CEDAR FORK", 58],
-          [122, 112, "MOSS CREEK", 56],
-          [54, -68, "FERN BROOK", 56],
-          [-105, 0, "RIVER CROSSING", 68],
-          [266, 260, "WATER TEST", 50],
-        ] as const)
-          queueLabel(t, { x: wx, z: wz }, prio, 0, 14);
+      // Show all meaningful landmarks & major waterbodies at default zoom with
+      // collision avoidance; reveal secondary trails, creeks, and fords as zoom increases.
+      for (const [x, z, t] of landmarks)
+        queueLabel(t.toUpperCase(), { x, z }, 94, -10 * unit, zoom < 1.8 ? 14 : 16);
+      for (const [wx, wz, t, prio] of [
+        [152, 72, "MIRROR LAKE", 88],
+        [-42, -155, "FERNWOOD POND", 85],
+        [46, 141, "WILLOW LAKE", 85],
+        [-105, 0, "RIVER CROSSING", 78],
+        [134, -58, "ALDER RIVER", 68],
+        [-136, -64, "PINE CREEK", 66],
+        [-104, 78, "CEDAR FORK", 60],
+        [122, 112, "MOSS CREEK", 56],
+        [54, -68, "FERN BROOK", 56],
+        [266, 260, "WATER TEST", 50],
+      ] as const)
+        if (zoom >= 1.8 || prio >= 78)
+          queueLabel(t, { x: wx, z: wz }, prio, 0, zoom < 1.8 ? 13 : 14);
+      if (zoom < 2.2) {
+        queueLabel("HIGHLAND FOREST", { x: -160, z: 30 }, 72, 0, 15);
+      }
+      if (zoom >= 1.0) {
+        for (const [id, fraction, prio] of [
+          [0, 0.69, 62],
+          [1, 0.71, 60],
+          [2, 0.71, 60],
+          [4, 0.5, 58],
+          [6, 0.47, 58],
+          [10, 0.5, 58],
+          [13, 0.46, 58],
+          [17, 0.57, 58],
+          [23, 0.42, 86],
+          [25, 0.5, 80],
+          [26, 0.5, 80],
+        ]) {
+          const t = trails[id];
+          if (!t || !routeEnabled(t.id) || (zoom < 1.6 && prio < 78)) continue;
+          const p = t.points[Math.floor(t.points.length * fraction)];
+          queueLabel(t.name.toUpperCase(), p, prio, -8 * unit, zoom < 1.8 ? 13 : 14);
+        }
+      }
+      if (zoom >= 2.0) {
         for (const { x } of bridges)
           queueLabel(
             x === 0 ? "MAIN BRIDGE" : x < 0 ? "TIMBER BRIDGE" : "TRUSS BRIDGE",
@@ -328,28 +350,14 @@ export function navigation(
             -13 * unit,
             14,
           );
-        for (const [id, fraction] of [
-          [0, 0.69],
-          [1, 0.71],
-          [2, 0.71],
-          [4, 0.5],
-          [6, 0.47],
-          [10, 0.5],
-          [13, 0.46],
-          [17, 0.57],
-        ]) {
-          const t = trails[id],
-            p = t.points[Math.floor(t.points.length * fraction)];
-          if (routeEnabled(t.id)) queueLabel(t.name.toUpperCase(), p, 55, -9 * unit, 14);
-        }
-        if (zoom >= 3.2) {
-          for (const x of [-226, -105, 110, 210])
-            queueLabel("FORD", { x, z: stream(x) }, 35, -12 * unit, 13);
-          for (const trail of trails.slice(3)) {
-            if (!routeEnabled(trail.id) || [4, 6, 10, 13, 17, 19, 20].includes(trail.id)) continue;
-            const p = trail.points[Math.floor(trail.points.length * 0.5)];
-            queueLabel(trail.name.toUpperCase(), p, 25, -8 * unit, 13);
-          }
+      }
+      if (zoom >= 2.8) {
+        for (const x of [-226, -105, 110, 210])
+          queueLabel("FORD", { x, z: stream(x) }, 35, -12 * unit, 13);
+        for (const trail of trails.slice(3)) {
+          if (!routeEnabled(trail.id) || [4, 6, 10, 13, 17, 19, 20, 23, 25, 26].includes(trail.id)) continue;
+          const p = trail.points[Math.floor(trail.points.length * 0.5)];
+          queueLabel(trail.name.toUpperCase(), p, 25, -8 * unit, 13);
         }
       }
       const length =

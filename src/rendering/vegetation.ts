@@ -110,32 +110,66 @@ export function vegetationAssets(tree: GLTF, grass: GLTF) {
   }
   fade(treeMaterial, treeRange);
   fade(grassMaterial, grassRange);
-  // Trees use their exact original GLB textures, materials, colors, and shading.
-  // Only ground-cover grass gets a subtle, natural green tone variation.
-  const biomeTint = { value: new T.Color(1, 1, 1) };
-  const grassCompile = grassMaterial.onBeforeCompile;
-  grassMaterial.onBeforeCompile = (shader, renderer) => {
-    grassCompile(shader, renderer);
-    shader.vertexShader =
-      "varying float grassVar;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-        grassVar=fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913);
-        #else
-        grassVar=.5;
-        #endif`,
-      );
-    shader.fragmentShader =
-      "varying float grassVar;\n" +
-      shader.fragmentShader.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-        diffuseColor.rgb*=mix(vec3(.88,1.03,.82),vec3(1.02,1.04,.86),grassVar);`,
-      );
-  };
-  grassMaterial.customProgramCacheKey = () => "grass-ground-cover-v1";
+  // Match the exact natural muted olive-green foliage shader used by the Timber & Highland previews.
+  const biomeTint = { value: new T.Color(1.08, 1.12, 1.0) };
+  const foliageLight = { value: new T.Vector3(0, 1, 0) };
+  const foliageColor = { value: new T.Color(1, 0.98, 0.9) };
+  const transmission = { value: 0.6 };
+  for (const material of [treeMaterial, grassMaterial]) {
+    const compile = material.onBeforeCompile;
+    const isTree = material === treeMaterial;
+    const foliage = isTree ? "vMapUv.x < .5 || vMapUv.y > .5" : "true";
+    material.onBeforeCompile = (shader, renderer) => {
+      compile(shader, renderer);
+      Object.assign(shader.uniforms, {
+        biomeFoliage: biomeTint,
+        foliageLight,
+        foliageColor,
+        transmission,
+      });
+      shader.vertexShader =
+        "varying float crownH; varying float leafVar;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+          crownH=clamp(position.y,0.,1.);
+          #ifdef USE_INSTANCING
+          leafVar=fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913);
+          #else
+          leafVar=.5;
+          #endif`,
+        );
+      shader.fragmentShader =
+        "uniform vec3 biomeFoliage,foliageLight,foliageColor; uniform float transmission; varying float crownH; varying float leafVar;\n" +
+        shader.fragmentShader
+          .replace(
+            "#include <color_fragment>",
+            `#include <color_fragment>
+            if(${foliage}) {
+              diffuseColor.rgb=pow(max(diffuseColor.rgb,vec3(0.001)),vec3(${isTree ? "0.72" : "0.80"}));
+              diffuseColor.rgb*=mix(.86,1.16,crownH)*mix(vec3(.92,1.02,.86),vec3(1.06,1.0,.88),leafVar)*biomeFoliage*${isTree ? "1.32" : "1.18"};
+            }`,
+          )
+          .replace(
+            "#include <normal_fragment_begin>",
+            `#include <normal_fragment_begin>
+            if(${foliage}) normal=normalize(mix(normal,mat3(viewMatrix)*vec3(0.,1.,.15),.52));`,
+          )
+          .replace(
+            "#include <shadowmap_pars_fragment>",
+            "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>",
+          )
+          .replace(
+            "#include <opaque_fragment>",
+            `if(${foliage}) {
+              float backLight=pow(max(dot(-normalize(vViewPosition),normalize(mat3(viewMatrix)*foliageLight)),0.),3.);
+              outgoingLight+=diffuseColor.rgb*foliageColor*backLight*crownH*transmission*.22*getShadowMask();
+            }
+            #include <opaque_fragment>`,
+          );
+    };
+    material.customProgramCacheKey = () => "realistic-vegetation-v3-" + (isTree ? "tree" : "grass");
+  }
   for (const g of sourceGeometries) g.dispose();
   for (const m of materials) m.dispose();
   for (const texture of textures)
@@ -161,11 +195,13 @@ export function vegetationAssets(tree: GLTF, grass: GLTF) {
     setBiome(tint: [number, number, number]) {
       biomeTint.value.setRGB(tint[0], tint[1], tint[2]);
     },
-    setSun(_dir: T.Vector3, _color: T.Color, _night: number, _cloud: number) {
-      // Original GLB tree shading responds natively to scene directional/hemisphere lighting.
+    setSun(dir: T.Vector3, color: T.Color, night: number, cloud: number) {
+      foliageLight.value.copy(dir);
+      foliageColor.value.copy(color).multiplyScalar((1 - night * 0.85) * (1 - cloud * 0.7));
     },
     setQuality(q: number, maxAniso = 16) {
       quality = Math.max(0, Math.min(2, Math.round(q)));
+      transmission.value = [0.4, 0.7, 1][quality];
       treeRange.value.set([155, 235, 310][quality], [190, 275, 355][quality]);
       grassRange.value.set([35, 55, 78][quality], [48, 72, 100][quality]);
       const aniso = Math.min(maxAniso, [2, 4, 8][quality]);

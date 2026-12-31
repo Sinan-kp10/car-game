@@ -105,16 +105,17 @@ export function view(
   };
   rocks.sync(d.position);
   const base = atlas.finish();
-  const sun = new T.DirectionalLight(0xfff0d4, 2.55),
-    skyLight = new T.HemisphereLight(0xc2d4ea, 0x4c4234, 0.98);
+  const sun = new T.DirectionalLight(0xfff0d4, 3.15),
+    skyLight = new T.HemisphereLight(0xc2d8f2, 0x4d4537, 0.88);
   scene.add(sun, sun.target, skyLight);
   sun.castShadow = true;
   sun.shadow.normalBias = 0.026;
   sun.shadow.bias = -0.00018;
+  sun.shadow.radius = 1.6;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.88;
+  renderer.toneMappingExposure = 0.94;
   let envTex: T.Texture;
   let hdrTarget: T.WebGLRenderTarget | undefined;
   if (hdrEnv) {
@@ -149,7 +150,7 @@ export function view(
     envTex.colorSpace = T.SRGBColorSpace;
   }
   scene.environment = envTex;
-  scene.environmentIntensity = 0.74;
+  scene.environmentIntensity = 0.68;
   const sky = new T.Mesh(
     new T.SphereGeometry(4600, 36, 24),
     new T.ShaderMaterial({
@@ -234,24 +235,26 @@ export function view(
   const dustMap = new T.CanvasTexture(puff);
   const particles = tireParticles(scene, dustMap);
   const shadow = new T.Mesh(
-    new T.PlaneGeometry(3.72, 7.3),
+    new T.PlaneGeometry(3.2, 6.2),
     new T.MeshBasicMaterial({
       map: dustMap,
       color: 0x000000,
       transparent: true,
       depthWrite: false,
-      opacity: 0.87,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      opacity: 0.42,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.844;
   scene.add(shadow);
   const contactMat = shadow.material.clone();
-  contactMat.opacity = 0.35;
+  contactMat.opacity = 0.46;
   const contacts = d.wheels.map(() => {
     const m = shadow.clone();
     m.material = contactMat;
-    m.scale.set(0.21, 0.145, 1);
+    m.scale.set(0.24, 0.165, 1);
     scene.add(m);
     return m;
   });
@@ -259,24 +262,28 @@ export function view(
     new V(1, 0, 0),
     -Math.PI / 2,
   );
-  // Ring buffer of short ground-aligned tyre prints
+  // Bounded ring buffer of tyre skid marks created strictly during heavy braking skids.
+  const MAX_MARKS = 160;
+  const MARK_LIFE = 22;
   const marks = new T.InstancedMesh(
-    new T.PlaneGeometry(0.29, 0.47).rotateX(-Math.PI / 2),
+    new T.PlaneGeometry(0.27, 0.42).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({
-      color: 0x231409,
+      color: 0x1b140f,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.18,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       depthWrite: false,
     }),
-    380,
+    MAX_MARKS,
   );
   marks.count = 0;
   marks.frustumCulled = false;
   scene.add(marks);
   const stamp = new T.Object3D(),
-    previous = [new V(), new V()];
+    markAge = new Float32Array(MAX_MARKS),
+    markHidden = new T.Matrix4().makeScale(0, 0, 0),
+    previous = Array.from({ length: 4 }, () => new V());
   let mark = 0;
   const state = {
     quality: 1,
@@ -372,6 +379,7 @@ export function view(
       far: 161,
     });
     sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.radius = [1.0, 1.35, 1.6][clamped];
     const mapSize = [512, 1024, 2048][clamped];
     if (sun.shadow.mapSize.x !== mapSize) {
       sun.shadow.mapSize.setScalar(mapSize);
@@ -462,9 +470,9 @@ export function view(
     const warm = (sky.material.uniforms.warm.value +=
       (targetWarm - sky.material.uniforms.warm.value) * blend);
     scene.environmentIntensity =
-      [0.74, 0.64, 0.52, 0.58][w] * (1 - night * 0.72);
+      [0.68, 0.60, 0.50, 0.56][w] * (1 - night * 0.72);
     renderer.toneMappingExposure +=
-      ([0.86, 0.92, 0.95, 0.91][w] * (1 + night * 0.25) -
+      ([0.92, 0.98, 1.0, 0.96][w] * (1 + night * 0.22) -
         renderer.toneMappingExposure) *
       blend;
     sunTone
@@ -492,8 +500,8 @@ export function view(
     sky.material.uniforms.cloud.value +=
       ((w ? 1 : 0) - sky.material.uniforms.cloud.value) * blend;
     sky.position.copy(p);
-    skyLight.color.copy(skyTone.setHex(0xc2d4ea).lerp(moonSun, night).lerp(warmSun, warm * .12));
-    skyLight.groundColor.setHex(0x4c4234).multiplyScalar(1 - night * .65);
+    skyLight.color.copy(skyTone.setHex(0xc2d8f2).lerp(moonSun, night).lerp(warmSun, warm * .12));
+    skyLight.groundColor.setHex(0x4d4537).multiplyScalar(1 - night * .65);
     fog.color.lerp(
       skyTone
         .setHex(biome.fogHex[w])
@@ -518,9 +526,12 @@ export function view(
     fog.density += (targetFog - fog.density) * fogBlend;
     const dayScale = Math.max(0.24, 1 - night * 0.8);
     sun.intensity +=
-      ([2.55, 0.92, 0.44, 0.56][w] * dayScale - sun.intensity) * blend;
+      ([3.15, 1.0, 0.46, 0.6][w] * dayScale - sun.intensity) * blend;
+    sun.shadow.intensity +=
+      ([1.0, 0.65, 0.45, 0.3][w] * (1 - night * 0.45) - sun.shadow.intensity) *
+      blend;
     skyLight.intensity +=
-      ([0.98, 1.1, 0.88, 1.18][w] * (1 - night * 0.64) - skyLight.intensity) *
+      ([0.88, 1.15, 0.92, 1.25][w] * (1 - night * 0.64) - skyLight.intensity) *
       blend;
     sun.position.set(p.x + lightOffX, p.y + lightOffY, p.z + lightOffZ);
     sun.target.position.copy(p);
@@ -554,43 +565,61 @@ export function view(
       }
       rain.geometry.attributes.position.needsUpdate = true;
     }
-    for (let j = 0; j < 2; j++) {
-      const wheel = d.wheels[j + 2],
-        point = wheel.point,
-        soft =
-          wheel.kind === "mud" ||
-          wheel.kind === "sand" ||
-          wheel.kind === "dirt" ||
-          wheel.kind === "deep" ||
-          wheel.kind === "grass",
-        shouldMark = soft
-          ? wheel.slip > 0.08 || Math.abs(d.speed) > 1.5
-          : wheel.slip > 0.25;
+    // Generate skid marks strictly during heavy braking when a wheel actually skids.
+    const yawNow = bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y;
+    const isHeavySkid = d.braking && Math.abs(d.speed) > 2.8;
+    for (let j = 0; j < 4; j++) {
+      const wheel = d.wheels[j],
+        point = wheel.point;
       if (
+        isHeavySkid &&
         wheel.contact &&
         wheel.kind !== "water" &&
         wheel.kind !== "wood" &&
-        shouldMark &&
+        wheel.slip > 0.35 &&
         previous[j].distanceToSquared(point) > 0.145
       ) {
         stamp.position.copy(point);
-        stamp.position.y += 0.025;
+        stamp.position.y += 0.022;
         stamp.quaternion.setFromUnitVectors(upAxis, wheel.normal);
-        stamp.rotateY(bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y);
+        stamp.rotateY(yawNow);
+        stamp.scale.set(1, 1, 1);
         stamp.updateMatrix();
-        marks.setMatrixAt(mark++ % 380, stamp.matrix);
-        marks.count = Math.min(380, mark);
+        const slot = mark++ % MAX_MARKS;
+        marks.setMatrixAt(slot, stamp.matrix);
+        markAge[slot] = time;
+        marks.count = Math.min(MAX_MARKS, mark);
         marks.instanceMatrix.needsUpdate = true;
         previous[j].copy(point);
       }
     }
-    shadow.visible = false;
-    shadow.position.set(p.x, ground(p.x, p.z) + 0.018, p.z);
-    shadow.rotation.set(
-      -Math.PI / 2,
-      0,
-      -bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y,
-    );
+    if (marks.count > 0 && dt > 0) {
+      let expired = false;
+      for (let i = 0; i < marks.count; i++) {
+        if (markAge[i] >= 0 && time - markAge[i] > MARK_LIFE) {
+          marks.setMatrixAt(i, markHidden);
+          markAge[i] = -1;
+          expired = true;
+        }
+      }
+      if (expired) marks.instanceMatrix.needsUpdate = true;
+    }
+    // Keep soft under-body AO shadow + per-wheel contact shadows aligned to ground slope.
+    let groundY = ground(p.x, p.z);
+    let groundedWheels = 0;
+    for (let i = 0; i < 4; i++) {
+      if (d.wheels[i].contact) {
+        groundY = groundedWheels === 0 ? d.wheels[i].point.y : groundY + d.wheels[i].point.y;
+        groundedWheels++;
+      }
+    }
+    if (groundedWheels > 0) groundY /= groundedWheels;
+    shadow.visible = groundedWheels > 0 || p.y - groundY < 2.2;
+    (shadow.material as T.MeshBasicMaterial).opacity =
+      (0.36 + 0.1 * [1, 0.7, 0.55, 0.45][w]) * (1 - night * 0.65);
+    contactMat.opacity = (0.46 - 0.08 * (w === 2 ? 1 : 0)) * (1 - night * 0.55);
+    shadow.position.set(p.x, groundY + 0.02, p.z);
+    shadow.rotation.set(-Math.PI / 2, 0, -yawNow);
     for (let i = 0; i < 4; i++) {
       const m = contacts[i],
         wheel = d.wheels[i];
@@ -692,6 +721,7 @@ export function view(
     if (
       forceShadow ||
       state.snap ||
+      time < 2.5 ||
       w !== lastShadowW ||
       Math.abs(d.speed) > 0.08 ||
       lastShadowPos.distanceToSquared(p) > 0.0025 ||
@@ -783,6 +813,7 @@ export function view(
     dispose,
     restart() {
       mark = marks.count = 0;
+      markAge.fill(-1);
       particles.reset();
       for (const v of previous) v.setScalar(0);
     },
