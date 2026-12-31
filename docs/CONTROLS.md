@@ -21,7 +21,6 @@ Select Play and wait for terrain preparation. Start in automatic, high range and
 | Scroll | Adjust chase distance |
 | R | Recover upright nearby and retain your destination |
 | Escape | Pause, resume or close a menu panel |
-| F3 | Toggle performance measurements |
 
 In manual, stop, hold Left Shift and move the lever through neutral to R, release Shift, then use W to drive backwards. S is always the service brake in manual. Use low range before steep climbs and feather the throttle over wet rock. Relaunching remembers the transmission preference. A restart returns you to the southern clearing.
 

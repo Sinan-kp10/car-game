@@ -1,5 +1,6 @@
 import * as T from "three";
 import { terrainHeight, mudBedAt } from "../world/map.ts";
+import { marchBasinWasm } from "../wasm/core.ts";
 
 // Marching triangles produce shoreline vertices, rather than drawing a rectangle
 // and hoping its vertex-depth interpolation happens to hide all four edges.
@@ -23,6 +24,17 @@ export function basinGeometry(
       mudBedAt(px, pz) || (mask && !mask(px, pz))
         ? -1
         : level - terrainHeight(px, pz);
+  }
+  const wasm = marchBasinWasm(depths, nx, nz, width, length, closed);
+  if (wasm) {
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute("position", new T.BufferAttribute(wasm.positions, 3));
+    geometry.setAttribute("waterDepth", new T.BufferAttribute(wasm.waterDepth, 1));
+    if (wasm.waterDepth.length) {
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+    }
+    return geometry;
   }
   const connected = new Uint8Array(depths.length);
   if (closed) {

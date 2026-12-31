@@ -14,3 +14,4 @@ generated-screenshots/
 .env.*
 !.env.example
 AGENTS.md
+crates/**/target/

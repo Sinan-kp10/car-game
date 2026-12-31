@@ -1,45 +1,57 @@
 import * as T from "three";
 
 export const materialDetail = { value: 1 };
-export const surfaceNoise = `
-float surfaceHash(vec2 p){vec3 v=fract(vec3(p.xyx)*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
-float surfaceNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(surfaceHash(i),surfaceHash(i+vec2(1,0)),f.x),mix(surfaceHash(i+vec2(0,1)),surfaceHash(i+1.),f.x),f.y);}
-`;
-export const surfaceMaps: Record<string, T.Texture> = {};
-export async function loadSurfaceMaps() {
+export const envPbrMaps: Record<string, T.Texture> = {};
+let envPbrLoaded = false;
+export async function loadEnvPbrMaps() {
+  if (envPbrLoaded) return envPbrMaps;
   const loader = new T.TextureLoader();
+  const entries: [string, string, boolean][] = [
+    ["ground-Diffuse", "./assets/pbr/forest_ground_04-Diffuse.jpg", true],
+    ["ground-nor_gl", "./assets/pbr/forest_ground_04-nor_gl.jpg", false],
+    ["ground-Rough", "./assets/pbr/forest_ground_04-Rough.jpg", false],
+    ["ground-AO", "./assets/pbr/forest_ground_04-AO.jpg", false],
+    ["rock-Diffuse", "./assets/pbr/rock/Diffuse.jpg", true],
+    ["rock-nor_gl", "./assets/pbr/rock/nor_gl.jpg", false],
+    ["rock-Rough", "./assets/pbr/rock/Rough.jpg", false],
+    ["rock-AO", "./assets/pbr/rock/AO.jpg", false],
+    ["concrete-Diffuse", "./assets/pbr/concrete_wall_006-Diffuse.jpg", true],
+    ["concrete-nor_gl", "./assets/pbr/concrete_wall_006-nor_gl.jpg", false],
+    ["concrete-Rough", "./assets/pbr/concrete_wall_006-Rough.jpg", false],
+    ["concrete-AO", "./assets/pbr/concrete_wall_006-AO.jpg", false],
+  ];
   await Promise.all(
-    ["concrete_wall_006", "forest_ground_04"].flatMap((asset) =>
-      ["Diffuse", "nor_gl", "Rough", "AO"].map(async (name) => {
-        const texture = await loader.loadAsync(
-          `./assets/pbr/${asset}-${name}.jpg`,
-        );
-        texture.wrapS = texture.wrapT = T.RepeatWrapping;
-        texture.colorSpace =
-          name === "Diffuse" ? T.SRGBColorSpace : T.NoColorSpace;
-        texture.anisotropy = 4;
-        surfaceMaps[`${asset}-${name}`] = texture;
-      }),
-    ),
+    entries.map(async ([key, url, srgb]) => {
+      const tex = await loader.loadAsync(url);
+      tex.wrapS = tex.wrapT = T.RepeatWrapping;
+      tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace;
+      tex.anisotropy = 4;
+      envPbrMaps[key] = tex;
+    }),
   );
+  envPbrLoaded = true;
+  return envPbrMaps;
 }
-
-// World-space projection keeps texel size consistent on instanced buildings,
-// roadside props and terrain, without adding draw calls or per-object textures.
+/** World-space PBR detail projection matching main branch texturedDetail(). */
 export function texturedDetail(
   material: T.MeshStandardMaterial,
-  asset: string,
+  asset: "ground" | "concrete",
   amount: number,
   metres: number,
 ) {
+  const diff = envPbrMaps[`${asset}-Diffuse`];
+  const norm = envPbrMaps[`${asset}-nor_gl`];
+  const rough = envPbrMaps[`${asset}-Rough`];
+  const ao = envPbrMaps[`${asset}-AO`];
+  if (!diff || !norm || !rough || !ao) return;
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     shader.uniforms.detailStrength = materialDetail;
-    for (const name of ["Diffuse", "nor_gl", "Rough", "AO"])
-      shader.uniforms[`detail${name}`] = {
-        value: surfaceMaps[`${asset}-${name}`],
-      };
+    shader.uniforms.detailDiffuse = { value: diff };
+    shader.uniforms.detailnor_gl = { value: norm };
+    shader.uniforms.detailRough = { value: rough };
+    shader.uniforms.detailAO = { value: ao };
     shader.vertexShader =
       "varying vec3 detailPoint;\n" +
       shader.vertexShader.replace(
@@ -64,7 +76,7 @@ export function texturedDetail(
         detailUV/=${metres.toFixed(2)};
         float detailFade=detailStrength*(1.-smoothstep(18.,100.,length(vViewPosition)));
         vec3 detailColor=texture2D(detailDiffuse,detailUV).rgb;
-        float detailSurface=${asset === "forest_ground_04" ? "smoothstep(.45,.85,worldN.y)" : "1."};
+        float detailSurface=${asset === "ground" ? "smoothstep(.45,.85,worldN.y)" : "1."};
         diffuseColor.rgb*=mix(vec3(1.),clamp(detailColor*2.,vec3(.25),vec3(1.4)),${amount.toFixed(2)}*(.4+.6*detailFade)*detailSurface);
         diffuseColor.rgb*=mix(1.,texture2D(detailAO,detailUV).r,${(amount * 0.3).toFixed(2)}*detailSurface);`,
         )
@@ -87,6 +99,10 @@ export function texturedDetail(
   };
   material.customProgramCacheKey = () => `detail-${asset}-${amount}-${metres}`;
 }
+export const surfaceNoise = `
+float surfaceHash(vec2 p){vec3 v=fract(vec3(p.xyx)*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
+float surfaceNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(surfaceHash(i),surfaceHash(i+vec2(1,0)),f.x),mix(surfaceHash(i+vec2(0,1)),surfaceHash(i+1.),f.x),f.y);}
+`;
 
 // Same world-space accumulation mask in the road shader and tyre effects.
 export function puddleAt(x: number, z: number, wet: number) {

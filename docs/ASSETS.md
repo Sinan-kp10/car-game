@@ -2,6 +2,13 @@
 
 All runtime resources are local. There is no music.
 
+## Current vegetation
+
+- User-provided `public/models/tree/tree_animate.glb`: **Tree Animate**, RandyGF, CC BY 4.0. Source and attribution are retained in the GLB metadata and `public/licenses/Vegetation.txt`.
+- User-provided `public/models/grass/grass.glb`: **Grass**, Somersby, CC BY-NC 4.0 (noncommercial). Source and attribution are retained in the GLB metadata and `public/licenses/Vegetation.txt`.
+- `forest.glb` and `cover.glb` beside those sources are optimized derivatives used at runtime. Three tree variants retain full near geometry with simplified medium/far LODs. Grass LODs retain complete authored cards at reduced densities. Materials retain source color textures; obsolete specular/gloss maps and morph animation data are omitted. Tree materials share one runtime atlas.
+- Optional regeneration: `node tools/optimize-vegetation.mjs` uses the meshoptimizer package already supplied by the development dependencies. Normal builds use the checked-in derivatives and require no conversion step.
+
 ## Current vehicle and PBR assets
 
 - `public/models/vehicles/player-vehicle.glb` is the user-supplied **Jeep Wrangler Rubicon 4xe (2024)** by geyges. Its embedded metadata identifies the [Sketchfab source](https://sketchfab.com/3d-models/jeep-wrangler-rubicon-4xe-2024-adb95fac0f624ba7aae815ae63da571a) and Sketchfab Standard license. It is not an original procedural TrailForge asset or CC0. The integration preserves the supplied textures and geometry; source GLB bytes are unchanged by this work.
@@ -11,7 +18,7 @@ All runtime resources are local. There is no music.
 
 The following sections record the original asset history; references to a fictional SUV and procedural cabin describe the replaced implementation.
 
-- The menu key art in public/assets/menu.png and the foliage and terrain sheets in public/assets/plants.png and public/assets/earth.png were generated for this project with OpenAI image generation. No third-party reference files or commercial game assets were supplied. These are generated works, without a claimed CC0 designation.
+- The menu key art in public/assets/menu.png and terrain sheet in public/assets/earth.png were generated for this project with OpenAI image generation. The former generated foliage atlas has been removed. These generated works have no claimed CC0 designation.
 - The mountain emblem in public/assets/mark.svg, SUV geometry and paint, terrain, scene layout, sign lettering, particles, environment lighting and Web Audio synthesis are original project work. The SUV is fictional and unbranded.
 - Barlow Condensed by the Barlow Project Authors and Inter by the Inter Project Authors are bundled via @fontsource. Both use the SIL Open Font License 1.1. See public/licenses/Barlow.txt and public/licenses/Inter.txt.
 - Lucide interface icons come from the lucide npm package under ISC and the applicable MIT terms for Feather derivatives. See public/licenses/Lucide.txt.
@@ -19,7 +26,7 @@ The following sections record the original asset history; references to a fictio
 
 Package sources and integrity hashes are recorded in package-lock.json. Runtime license information was checked against the installed packages.
 
-The expedition body, smoked-glass shader, course geometry, structures, road network and map rendering are project-specific procedural work. The panorama reuses the local plant atlas. No new third-party media was added. See public/licenses/THIRD_PARTY_NOTICES.txt for the distributed notice index.
+The expedition body, smoked-glass shader, course geometry, structures, road network and map rendering are project-specific procedural work. The panorama now reuses the supplied tree GLB's lowest LOD. See public/licenses/THIRD_PARTY_NOTICES.txt for the distributed notice index.
 
 ## Installed distribution audit
 

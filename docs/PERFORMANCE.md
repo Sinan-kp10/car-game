@@ -24,4 +24,4 @@ The run is refresh-rate limited. Rendering load fell, but these measurements do 
 
 Low disables dynamic shadow maps and retains vehicle contact shadows. Medium/High update shadow maps at bounded frequency. Low adapts internal resolution when sustained frame time exceeds its budget. Terrain/vegetation render buffers are built near the player, while road data and lightweight collision descriptions remain global. Built chunks remain cached for revisits, so memory can grow during exploration up to the finite world size.
 
-Run `node tests/benchmark.mjs --low` against the default server on port 4173, or set BENCH_URL. Use `node tests/regions.mjs --profile` for all three presets and regional scenes. Use F3 in game for live counters.
+Run `node tests/benchmark.mjs --low` against the default server on port 4173, or set BENCH_URL. Use `node tests/regions.mjs --profile` for all three presets and regional scenes. Enable Show FPS in Settings. Detailed instrumentation is confined to tests/performance.mjs.

@@ -740,3 +740,136 @@
 .winch-mount span { position: absolute; bottom: 19px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 7px; border-radius: 3px; background: #101920df; color: #edf1e6; font: 700 13px "Barlow Condensed", sans-serif; }
 .winch-distance { position: absolute; transform: translate(-50%,15px); padding: 3px 6px; border-radius: 3px; background: #101920df; color: #76eaa0; font: 700 14px "Barlow Condensed", sans-serif; pointer-events: none; white-space: nowrap; }
 .winch-distance[data-valid="false"] { color: #ff8585; }
+
+/* Cockpit (interior camera) compact HUD: exterior view remains untouched */
+.cockpit-strip {
+  display: none;
+}
+#hud.inside kbd {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3.5px;
+  font-size: 9px;
+}
+#hud.inside .instruments {
+  width: clamp(222px, 17vw, 256px);
+  padding: 7px 9px 7px;
+  background: linear-gradient(165deg, rgba(16, 20, 24, 0.84), rgba(9, 11, 14, 0.88));
+  border-color: #ffffff1f;
+  box-shadow:
+    inset 0 1px 0 #ffffff14,
+    0 6px 18px rgba(0, 0, 0, 0.42);
+}
+#hud.inside .dash-top,
+#hud.inside .speedo,
+#hud.inside .transmission-status,
+#hud.inside .drive-box,
+#hud.inside .slip-icon,
+#hud.inside .signals span {
+  display: none;
+}
+#hud.inside .cockpit-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #ffffff16;
+}
+.cockpit-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--amber-hi);
+  font: italic 900 15px/1 "Barlow Condensed", sans-serif;
+}
+.cockpit-gear.neutral {
+  border-color: #ffffff28;
+  background: #ffffff0c;
+  color: #d6dde2;
+}
+.cockpit-gear.rev {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+.cockpit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #9da8b0;
+  white-space: nowrap;
+}
+.cockpit-chip b {
+  min-width: 3ch;
+  color: #d6dde2;
+  font-style: italic;
+}
+#cockpit-mode.manual,
+#cockpit-drive.four,
+#cockpit-drive.low {
+  color: var(--amber-hi);
+}
+#hud.inside .dash-main {
+  grid-template-columns: 112px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+#hud.inside #gear-selector {
+  padding: 3px 5px;
+}
+#hud.inside .slip-box {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 5px 7px;
+}
+#hud.inside .slip-meta span {
+  font-size: 9px;
+  margin-bottom: 3px;
+}
+#hud.inside .slip-meter {
+  gap: 2px;
+  height: 6px;
+}
+#hud.inside .signals {
+  margin-top: 6px;
+  padding-top: 5px;
+  gap: 4px;
+}
+#hud.inside .sig-item {
+  gap: 4px;
+}
+#hud.inside .sig-item + .sig-item {
+  padding-left: 5px;
+}
+#hud.inside .signals svg {
+  width: 15px;
+  height: 13px;
+}
+#hud.inside .mini {
+  transform: scale(0.84);
+  transform-origin: bottom left;
+}
+#hud.inside ~ #toast {
+  bottom: 3.4vh;
+  font-size: clamp(13px, 0.95vw, 16px);
+  padding: 0.42em 0.8em;
+}
+@media (max-width: 600px) {
+  #hud.inside .instruments {
+    width: 196px;
+  }
+  #hud.inside .dash-main {
+    grid-template-columns: 96px 1fr;
+    gap: 6px;
+  }
+}

@@ -1,4 +1,4 @@
-import { streets } from "../world/valley.ts";
+import { routeEnabled, inMap } from "../world/expeditions.ts";
 import { type Point, trails, type Trail } from "../world/network.ts";
 import { ground, bridge, clamp } from "../world/map.ts";
 type Node = Point & { h: number; id: number; links: Link[] };
@@ -21,7 +21,7 @@ function node(p: Point) {
 }
 // One undirected edge per consecutive pair. Shared survey samples are junctions.
 // Both original fork endpoints are exactly (0, ±280).
-for (const road of [...trails, ...streets]) {
+for (const road of trails) {
   let a = node(road.points[0]);
   for (let i = 1; i < road.points.length; i++) {
     const b = node(road.points[i]);
@@ -51,7 +51,9 @@ function snap(p: Point) {
     link = edges[0],
     t = 0;
   for (let i = 0; i < edges.length; i++) {
-    const e = edges[i],
+    const e = edges[i];
+    if(!routeEnabled(e.road.id) || !inMap(e.a.x,e.a.z) || !inMap(e.b.x,e.b.z)) continue;
+    const
       { a, b } = e,
       f = project(p, a, b);
     const d =
@@ -132,7 +134,7 @@ export function plan(from: Point, to: Point): Plan | undefined {
         }
       }
       for (const edge of n.links)
-        visit(n === edge.a ? edge.b : edge.a, g + edge.length, id);
+        if(routeEnabled(edge.road.id) && inMap(edge.a.x,edge.a.z) && inMap(edge.b.x,edge.b.z)) visit(n === edge.a ? edge.b : edge.a, g + edge.length, id);
     }
     if (finish === -1) return;
     for (let i = finish; i >= 0; i = parent[i]) {

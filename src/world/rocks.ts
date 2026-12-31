@@ -1,6 +1,7 @@
+import { inMap, accessible, selectedMap } from "./expeditions.ts";
+import { envPbrMaps, materialDetail, surfaceNoise } from "../rendering/surfaces";
 import { structures } from "./structures.ts";
 import type { Anchor } from "../vehicle/winch.ts";
-import { surfaceNoise, materialDetail } from "../rendering/surfaces.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
 import { ground, random, roads, mudBedAt, technicalBridges, route, mudBeds, pools } from "./map.ts";
@@ -15,23 +16,6 @@ import {
   mainStreamZ,
 } from "./water-network.ts";
 import type { Drive } from "../vehicle/drive";
-
-export const rockMaps: Record<string, T.Texture> = {};
-
-export async function loadRockMaps() {
-  const loader = new T.TextureLoader();
-  await Promise.all(
-    (["Diffuse", "nor_gl", "Rough", "AO"] as const).map(
-      async (name) => {
-        const tex = await loader.loadAsync(`./assets/pbr/rock/${name}.jpg`);
-        tex.wrapS = tex.wrapT = T.RepeatWrapping;
-        tex.colorSpace = name === "Diffuse" ? T.SRGBColorSpace : T.NoColorSpace;
-        tex.anisotropy = 4;
-        rockMaps[name] = tex;
-      },
-    ),
-  );
-}
 
 export type RockKind = 0 | 1 | 2 | 3 | 4;
 export type RockSpec = {
@@ -145,116 +129,89 @@ export function buildRockGeometries() {
   return { geos, hullVerts };
 }
 
-/**
- * True world-space triplanar PBR rock material — completely eliminates UV stretching
- * stripes on steep rock sides, with natural granite/soil/moss variation & wet gloss.
- */
+// Faceted mineral colors retain wet darkening without PBR texture sampling.
 export function createRockMaterial(wetUniform: { value: number }) {
   const mat = new T.MeshStandardMaterial({
-    color: 0xffffff,
-    map: rockMaps.Diffuse,
-    normalMap: rockMaps.nor_gl,
-    normalScale: new T.Vector2(0.95, 0.95),
-    roughnessMap: rockMaps.Rough,
-    roughness: 0.9,
-    aoMap: rockMaps.AO,
-    aoMapIntensity: 0.9,
+    color: selectedMap?.biome.rockHex ?? 0x878a82,
+    roughness: 0.88,
     metalness: 0.02,
-    envMapIntensity: 0.45,
+    flatShading: false,
   });
+  const albedo = envPbrMaps["rock-Diffuse"];
+  const rough = envPbrMaps["rock-Rough"];
+  const ao = envPbrMaps["rock-AO"];
+  const norm = envPbrMaps["rock-nor_gl"];
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.rockWet = wetUniform;
-    shader.uniforms.rockDetail = materialDetail;
-    shader.uniforms.rockAlb = { value: rockMaps.Diffuse };
-    shader.uniforms.rockNormal = { value: rockMaps.nor_gl };
-    shader.uniforms.rockRough = { value: rockMaps.Rough };
+    Object.assign(shader.uniforms, {
+      rockWet: wetUniform,
+      rockDetail: materialDetail,
+      rockAlbedo: { value: albedo ?? null },
+      rockRough: { value: rough ?? null },
+      rockAO: { value: ao ?? null },
+      rockNorm: { value: norm ?? null },
+      hasRockPbr: { value: albedo ? 1 : 0 },
+    });
     shader.vertexShader =
-      `varying vec3 vRockWorld;
-       varying vec3 vRockWN;
-       varying float vRockH;\n` +
+      "varying vec3 rWorldPos; varying vec3 rWorldNorm;\n" +
       shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-         vRockH = clamp(position.y, 0.0, 1.0);
-         vec4 rw = modelMatrix * vec4(position, 1.0);
-         vec3 rwn = mat3(modelMatrix) * normal;
-         #ifdef USE_INSTANCING
-           rw = modelMatrix * instanceMatrix * vec4(position, 1.0);
-           mat3 ib=mat3(instanceMatrix);
-           vec3 corrected=normal/vec3(dot(ib[0],ib[0]),dot(ib[1],ib[1]),dot(ib[2],ib[2]));
-           rwn=mat3(modelMatrix)*ib*corrected;
-         #endif
-         vRockWorld = rw.xyz;
-         vRockWN = normalize(rwn);`,
+        "#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+        vec4 rwp=vec4(transformed,1.);
+        #ifdef USE_INSTANCING
+        rwp=instanceMatrix*rwp;
+        #endif
+        rWorldPos=(modelMatrix*rwp).xyz;
+        vec3 rwn=objectNormal;
+        #ifdef USE_INSTANCING
+        rwn=mat3(instanceMatrix)*rwn;
+        #endif
+        rWorldNorm=normalize(mat3(modelMatrix)*rwn);`,
       );
     shader.fragmentShader =
-      surfaceNoise + `varying vec3 vRockWorld;
-       varying vec3 vRockWN;
-       varying float vRockH;
-       uniform float rockWet,rockDetail;
-       uniform sampler2D rockAlb,rockNormal,rockRough;\n` +
+      surfaceNoise +
+      `varying vec3 rWorldPos; varying vec3 rWorldNorm;
+      uniform float rockWet,rockDetail,hasRockPbr;
+      uniform sampler2D rockAlbedo,rockRough,rockAO,rockNorm;\n` +
       shader.fragmentShader
-        .replace(
-          "#include <map_fragment>",
-          `vec3 tw = pow(abs(vRockWN), vec3(4.0));
-           tw /= max(tw.x + tw.y + tw.z, 0.0001);
-           float ts = 0.62;
-           vec2 rockUV=(tw.y>max(tw.x,tw.z)?vRockWorld.xz:tw.x>tw.z?vRockWorld.zy:vRockWorld.xy)*ts;
-           vec3 tx = texture2D(rockAlb, vRockWorld.zy * ts).rgb;
-           vec3 ty = texture2D(rockAlb, vRockWorld.xz * ts).rgb;
-           vec3 tz = texture2D(rockAlb, vRockWorld.xy * ts).rgb;
-           vec3 tri = tx * tw.x + ty * tw.y + tz * tw.z;
-           diffuseColor.rgb *= tri;`,
-        )
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           float macro = 0.82 + 0.22 * surfaceNoise(vRockWorld.xz * .24);
-           float strata = 0.88 + 0.12 * sin(vRockWorld.y * 8.4 + vRockWorld.x * 0.72);
-           vec3 stoneTone = vec3(0.58, 0.55, 0.49);
-           vec3 soilBase = vec3(0.28, 0.22, 0.17);
-           float dirtBlend = 1.0 - smoothstep(0.08, 0.48, vRockH);
-           float mossPatch = smoothstep(0.58, 0.92, vRockWN.y) * smoothstep(0.25, 0.78, sin(vRockWorld.x * 0.85 + vRockWorld.z * 1.15));
-           // Natural damp waterline darkening on submerged & shoreline river/lake rocks (works in sunny weather too).
-           float wlMain = 1.0 - smoothstep(-0.04, 0.34, vRockWorld.y - 0.084);
-           float dFern = length((vRockWorld.xz - vec2(-42.0, -155.0)) / vec2(22.5, 16.5));
-           float wlFern = (1.0 - smoothstep(0.92, 1.18, dFern)) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 33.85));
-           float dWill = length((vRockWorld.xz - vec2(46.0, 141.0)) / vec2(18.5, 14.5));
-           float wlWill = (1.0 - smoothstep(0.92, 1.18, dWill)) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 16.72));
-           float subWet = clamp(max(wlMain, max(wlFern, wlWill)), 0.0, 1.0);
-           float combinedWet = max(rockWet, subWet);
-           vec3 col = diffuseColor.rgb * stoneTone * macro * strata;
-           col = mix(col, col * 0.76 + soilBase * 0.34, dirtBlend * 0.78);
-           col = mix(col, vec3(0.20, 0.26, 0.15), mossPatch * 0.28);
-           diffuseColor.rgb = mix(col, col * 0.72, combinedWet * 0.78);`,
+          vec3 rtw=pow(abs(rWorldNorm),vec3(4.));
+          rtw/=max(rtw.x+rtw.y+rtw.z,.0001);
+          if(hasRockPbr>.5){
+            vec3 ral=texture2D(rockAlbedo,rWorldPos.zy*.32).rgb*rtw.x+
+              texture2D(rockAlbedo,rWorldPos.xz*.32).rgb*rtw.y+
+              texture2D(rockAlbedo,rWorldPos.xy*.32).rgb*rtw.z;
+            float rao=texture2D(rockAO,rWorldPos.xz*.32).r*rtw.y+
+              texture2D(rockAO,rWorldPos.zy*.32).r*rtw.x+
+              texture2D(rockAO,rWorldPos.xy*.32).r*rtw.z;
+            float strata=.86+.18*surfaceNoise(vec2(rWorldPos.x*.09+rWorldPos.z*.07,rWorldPos.y*.95));
+            diffuseColor.rgb*=mix(vec3(1.),clamp(ral*1.95,vec3(.28),vec3(1.38)),.78)*mix(1.,rao,.45)*strata;
+          }
+          diffuseColor.rgb*=1.-rockWet*.28;`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
-          `float roughnessFactor = roughness * texture2D(rockRough,rockUV).g;
-           float wlRough = clamp(max(
-             1.0 - smoothstep(-0.04, 0.34, vRockWorld.y - 0.084),
-             max(
-               (1.0 - smoothstep(0.92, 1.18, length((vRockWorld.xz - vec2(-42.0, -155.0)) / vec2(22.5, 16.5)))) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 33.85)),
-               (1.0 - smoothstep(0.92, 1.18, length((vRockWorld.xz - vec2(46.0, 141.0)) / vec2(18.5, 14.5)))) * (1.0 - smoothstep(-0.04, 0.28, vRockWorld.y - 16.72))
-             )
-           ), 0.0, 1.0);
-           float wetGloss = max(rockWet * smoothstep(0.2, 0.88, vRockH) * 0.56, wlRough * 0.72);
-           // Keep wet submerged rock satin-matte (0.48) rather than mirror-polished plastic (0.24).
-           roughnessFactor = mix(clamp(roughnessFactor, 0.68, 0.98), 0.48, wetGloss);`,
+          `#include <roughnessmap_fragment>
+          if(hasRockPbr>.5){
+            float rr=texture2D(rockRough,rWorldPos.xz*.32).g*rtw.y+
+              texture2D(rockRough,rWorldPos.zy*.32).g*rtw.x+
+              texture2D(rockRough,rWorldPos.xy*.32).g*rtw.z;
+            roughnessFactor=mix(.84,clamp(rr,.48,.97),.72);
+          }
+          roughnessFactor*=1.-rockWet*.36;`,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+          if(hasRockPbr>.5 && rockDetail>.25){
+            vec3 rn=texture2D(rockNorm,rWorldPos.xz*.32).xyz*2.-1.;
+            vec3 rnv=normalize(mat3(viewMatrix)*vec3(rn.x,0.,rn.y));
+            normal=normalize(normal+rnv*.22*rockDetail);
+          }`,
         );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <normal_fragment_maps>",
-      `
-      vec2 grain=texture2D(rockNormal,rockUV).xy*2.-1.;
-      vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
-      vec2 ux=dFdx(rockUV),uy=dFdy(rockUV);
-      vec3 tangent=dx*uy.y-dy*ux.y, bitangent=-dx*uy.x+dy*ux.x;
-      normal=normalize(normal+.38*rockDetail*(1.-smoothstep(25.,110.,length(vViewPosition)))*(tangent*grain.x/max(length(tangent),.0001)+bitangent*grain.y/max(length(bitangent),.0001)));
-    `,
-    );
   };
-  mat.customProgramCacheKey = () => "crawl-rock-triplanar-v4";
-  mat.customProgramCacheKey = () => "triplanar-rock-v2";
+  mat.customProgramCacheKey = () => "realistic-triplanar-rock-v1";
   return mat;
 }
 
@@ -287,6 +244,8 @@ export function generateRockSpecs(): {
     rz = 0,
     solid = true,
   ) => {
+    if (!inMap(x,z,112)) return;
+    solid = solid && accessible(x,z,8);
     const y = ground(x, z) - sink;
     const spec: RockSpec = { kind, x, y, z, sx, sy, sz, ry, rx, rz, solid };
     if (solid) physical.push(spec);
@@ -752,6 +711,7 @@ export function generateRockSpecs(): {
     flow: number,
     waterY: number,
   ) {
+    if (!inMap(rx,rz,112)) return;
     if (clearOfBridge(rx, rz) || mudBedAt(rx, rz) || park(rx, rz, 2)) return;
     const y = ground(rx, rz);
     if (y > waterY + 0.95) return;
@@ -780,7 +740,7 @@ export function generateRockSpecs(): {
     // Give all exposed boulders AND significant submerged rocks (>=0.45m, including climbable
     // crossing stones) exact convex-hull colliders; tiny decorative pebbles stay non-collidable.
     if (emerge || scale >= 0.45) {
-      physical.push({ kind, x: rx, y: y - sink, z: rz, sx, sy, sz, ry, rx: rxTilt, rz: rzTilt, solid: true });
+      (accessible(rx,rz,8) ? physical : scatter).push({ kind, x: rx, y: y - sink, z: rz, sx, sy, sz, ry, rx: rxTilt, rz: rzTilt, solid: true });
     } else {
       scatter.push({ kind, x: rx, y: y - sink, z: rz, sx, sy, sz, ry, rx: rxTilt, rz: rzTilt, solid: false });
     }
@@ -865,6 +825,7 @@ export function rockSystem(
   const recoveryRandom = random(7182);
   let added = 0;
   function recoveryRock(x: number, z: number) {
+    if (!accessible(x,z,8)) return;
     if (added >= 240 || Math.abs(x)>410 || z < -1240 || z>410 || park(x,z,0)) return;
     const y=ground(x,z), path=route(x,z,z < -448);
     if (path.dist<path.width+1.4 || y<.3 || pools.some(p=>Math.hypot(x-p[0],z-p[1])<4)) return;
@@ -1008,7 +969,7 @@ export function rockSystem(
         c.live = [];
       }
       if (ownsMat) mat.dispose();
-      for (const t of Object.values(rockMaps)) t.dispose();
+
     },
   };
 }

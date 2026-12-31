@@ -1,3 +1,4 @@
+import { selectedMap, accessible, inMap } from "../world/expeditions.ts";
 import { Winches } from "./winch.ts";
 import { HPattern } from "../input/h-pattern.ts";
 import { Recovery } from "./recovery.ts";
@@ -15,6 +16,7 @@ import {
   start,
   elevations,
   mountainElevations,
+  attachHeightfields,
   mountainRows,
   mountainNorth,
   step,
@@ -137,22 +139,25 @@ export class Drive {
   mountainHeights = mountainElevations();
   constructor() {
     const heights = this.heights;
+    attachHeightfields(heights, this.mountainHeights);
     const w = this.world;
     w.timestep = dt;
-    w.createCollider(
-      R.ColliderDesc.heightfield(n, n, heights, new V(size, 1, size)),
-    );
-    w.createCollider(
-      R.ColliderDesc.cuboid(2.65, 0.14, 9).setTranslation(0, 1.53, 0),
-    );
-    w.createCollider(
-      R.ColliderDesc.heightfield(
-        mountainRows,
-        n,
-        this.mountainHeights,
-        new V(size, 1, mountainRows * step),
-      ).setTranslation(0, 0, mountainNorth + (mountainRows * step) / 2),
-    );
+    if (selectedMap) {
+      Object.assign(spawn, selectedMap.spawn);
+      for (let X = 0; X < n; X += 40) for (let Z = -mountainRows; Z < n; Z += 40) {
+        const cx = (X + 20) * step - size / 2, cz = (Z + 20) * step - size / 2;
+        if (!accessible(cx, cz, 48)) continue;
+        const data = new Float32Array(41 * 41);
+        for (let x = 0; x <= 40; x++) for (let z = 0; z <= 40; z++)
+          data[x * 41 + z] = Z < 0 ? this.mountainHeights[(X+x)*(mountainRows+1)+Z+z+mountainRows] : heights[(X+x)*(n+1)+Z+z];
+        w.createCollider(R.ColliderDesc.heightfield(40, 40, data, new V(40*step,1,40*step)).setTranslation(cx,0,cz));
+      }
+    } else {
+      w.createCollider(R.ColliderDesc.heightfield(n, n, heights, new V(size, 1, size)));
+      w.createCollider(R.ColliderDesc.heightfield(mountainRows, n, this.mountainHeights,
+        new V(size, 1, mountainRows * step)).setTranslation(0, 0, mountainNorth + mountainRows * step / 2));
+    }
+    if (inMap(0,0)) w.createCollider(R.ColliderDesc.cuboid(2.65,.14,9).setTranslation(0,1.53,0));
     this.body = w.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setCcdEnabled(true)

@@ -1,3 +1,5 @@
+import { selectedMap, inMap, accessible, routeEnabled } from "../world/expeditions.ts";
+import type { RouteProgress } from "../world/checkpoints";
 import { bends, pass, region } from "../world/valley.ts";
 import { trials } from "../world/trials";
 import { Guide, distanceXZ, junctions } from "./gps.ts";
@@ -35,6 +37,7 @@ export function navigation(
   signal: AbortSignal,
   notify: (message: string) => void,
   teleport?: (point: Point) => Promise<void>,
+  progress?: RouteProgress,
 ) {
   const guide = new Guide();
   const mini = document.createElement("div");
@@ -66,7 +69,8 @@ export function navigation(
   };
   const destinations = document.createElement("select");
   destinations.setAttribute("aria-label", "Navigate to landmark");
-  const stops = landmarks;
+  const stops = [...landmarks.filter(p => accessible(p[0],p[1],8)), ...(progress?.points.map(p => [p.x,p.z,"CHECKPOINT ? "+p.name] as [number,number,string]) ?? [])];
+  panel.querySelector("h2")!.textContent = selectedMap?.name ?? "Ember Range";
   destinations.add(new Option("Choose destination", ""));
   stops.forEach((a, i) => destinations.add(new Option(a[2], String(i))));
   get("#mapActions").prepend(destinations);
@@ -80,7 +84,7 @@ export function navigation(
   };
   // Dynamically compute playable world bounds from all routes & terrain zones
   // so future map expansions automatically frame tightly without empty void.
-  const pad = 34;
+  const pad = selectedMap ? 0 : 34;
   let minX = Infinity,
     maxX = -Infinity,
     minZ = Infinity,
@@ -103,6 +107,7 @@ export function navigation(
   include(highlandSummit.x - 24, highlandSummit.z - 22);
   include(highlandSummit.x + 24, highlandSummit.z + 22);
   include(spawn.x, spawn.z);
+  if(selectedMap) [minX,maxX,minZ,maxZ] = selectedMap.bounds;
   const bounds = {
     minX: minX - pad,
     maxX: maxX + pad,
@@ -167,7 +172,7 @@ export function navigation(
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     if (!w || !h) return;
-    const pixels = Math.min(2, devicePixelRatio * 1.25);
+    const pixels = Math.min(2, Math.max(1.5, devicePixelRatio));
     if (
       canvas.width !== Math.round(w * pixels) ||
       canvas.height !== Math.round(h * pixels)
@@ -184,17 +189,41 @@ export function navigation(
     c.drawImage(base, x, y, scale * size, scale * size);
     const unit = clamp(innerHeight / 900, 0.85, 2.2);
     const [px, py] = screen(d.position);
-    function text(t: string, p: Point, color = "#fff2d3", off = 0) {
-      const [a, b] = screen(p);
+    const LABEL_COLOR = "#ffb84d";
+    const placed: [number, number, number, number][] = [];
+    const labelQueue: { text: string; p: Point; off: number; priority: number; size: number }[] = [];
+    function queueLabel(t: string, p: Point, priority: number, off = 0, size = big ? 16 : 13) {
+      if (!inMap(p.x, p.z)) return;
+      labelQueue.push({ text: t, p, off, priority, size });
+    }
+    function flushLabels() {
+      labelQueue.sort((a, b) => b.priority - a.priority);
+      c.save();
       c.textAlign = "center";
-      c.font =
-        "700 " + Math.round((big ? 18 : 15) * unit) + 'px "Barlow Condensed"';
+      c.textBaseline = "middle";
       c.lineJoin = "round";
-      c.lineWidth = 4 * unit;
-      c.strokeStyle = "#101914";
-      c.strokeText(t, a, b + off);
-      c.fillStyle = color;
-      c.fillText(t, a, b + off);
+      c.shadowColor = "rgba(0, 0, 0, 0.65)";
+      c.shadowBlur = 3 * unit;
+      c.shadowOffsetY = 1 * unit;
+      for (const item of labelQueue) {
+        const [a, b] = screen(item.p);
+        const yPos = b + item.off;
+        if (a < 8 || a > w - 8 || yPos < 8 || yPos > h - 8) continue;
+        const fontSize = Math.round(item.size * unit);
+        c.font = `700 ${fontSize}px "Barlow Condensed", sans-serif`;
+        const halfW = c.measureText(item.text).width * 0.5 + 7 * unit;
+        const halfH = fontSize * 0.58 + 3 * unit;
+        const box: [number, number, number, number] = [a - halfW, yPos - halfH, a + halfW, yPos + halfH];
+        if (placed.some(([x0, y0, x1, y1]) => box[0] < x1 && box[2] > x0 && box[1] < y1 && box[3] > y0))
+          continue;
+        placed.push(box);
+        c.lineWidth = Math.max(2.5, 3.6 * unit);
+        c.strokeStyle = "rgba(10, 15, 12, 0.92)";
+        c.strokeText(item.text, a, yPos);
+        c.fillStyle = LABEL_COLOR;
+        c.fillText(item.text, a, yPos);
+      }
+      c.restore();
     }
 
     const path = guide.path;
@@ -264,28 +293,41 @@ export function navigation(
     if (!big) {
       for (const [x, z, t] of landmarks)
         if (Math.hypot(x - d.position.x, z - d.position.z) < 60)
-          text(t, { x, z }, "#ffe7b2", -10 * unit);
+          queueLabel(t.toUpperCase(), { x, z }, 10, -10 * unit, 13);
+      flushLabels();
     }
     if (big) {
-      if (zoom < 2.1) {
+      if (zoom < 2.0) {
         for (const [x, z, t] of [
           [0, -712, "HIGHLAND PASS"],
           [0, 30, "HIGHLAND FOREST"],
           [260, 260, "TEST YARD"],
         ] as const)
-          text(t, { x, z });
+          queueLabel(t, { x, z }, 100, 0, 19);
       } else {
         for (const [x, z, t] of landmarks)
-          text(t, { x, z }, "#fff0cf", -10 * unit);
+          queueLabel(t.toUpperCase(), { x, z }, 90, -11 * unit, 16);
+        for (const [wx, wz, t, prio] of [
+          [152, 72, "MIRROR LAKE", 82],
+          [-42, -155, "FERNWOOD POND", 80],
+          [46, 141, "WILLOW LAKE", 80],
+          [134, -58, "ALDER RIVER", 62],
+          [-136, -64, "PINE CREEK", 60],
+          [-104, 78, "CEDAR FORK", 58],
+          [122, 112, "MOSS CREEK", 56],
+          [54, -68, "FERN BROOK", 56],
+          [-105, 0, "RIVER CROSSING", 68],
+          [266, 260, "WATER TEST", 50],
+        ] as const)
+          queueLabel(t, { x: wx, z: wz }, prio, 0, 14);
         for (const { x } of bridges)
-          text(
-            x === 0 ? "BRIDGE" : x < 0 ? "TIMBER" : "TRUSS",
+          queueLabel(
+            x === 0 ? "MAIN BRIDGE" : x < 0 ? "TIMBER BRIDGE" : "TRUSS BRIDGE",
             { x, z: 0 },
-            "#dfebe7",
+            65,
             -13 * unit,
+            14,
           );
-        for (const x of [-226, -105, 110, 210])
-          text("FORD", { x, z: stream(x) }, "#91eaff", -13 * unit);
         for (const [id, fraction] of [
           [0, 0.69],
           [1, 0.71],
@@ -298,14 +340,17 @@ export function navigation(
         ]) {
           const t = trails[id],
             p = t.points[Math.floor(t.points.length * fraction)];
-          text(t.name.toUpperCase(), p, "#f3e8cf", -8 * unit);
+          if (routeEnabled(t.id)) queueLabel(t.name.toUpperCase(), p, 55, -9 * unit, 14);
         }
-        if (zoom > 4)
+        if (zoom >= 3.2) {
+          for (const x of [-226, -105, 110, 210])
+            queueLabel("FORD", { x, z: stream(x) }, 35, -12 * unit, 13);
           for (const trail of trails.slice(3)) {
-            if ([4, 6, 10, 13, 17, 19, 20].includes(trail.id)) continue;
+            if (!routeEnabled(trail.id) || [4, 6, 10, 13, 17, 19, 20].includes(trail.id)) continue;
             const p = trail.points[Math.floor(trail.points.length * 0.5)];
-            text(trail.name.toUpperCase(), p);
+            queueLabel(trail.name.toUpperCase(), p, 25, -8 * unit, 13);
           }
+        }
       }
       const length =
         [500, 200, 100, 50, 25, 10, 5].find((m) => m * scale < w * 0.26) ?? 5;
@@ -328,6 +373,13 @@ export function navigation(
               : "") +
             (distanceXZ(d.position, guide.cursor) > 5 ? " · rejoin trail" : "");
     }
+    for (const checkpoint of progress?.points ?? []) {
+      const [x,y] = screen(checkpoint);
+      c.fillStyle = progress!.visited.has(checkpoint.id) ? "#b6d78c" : "#e6b265";
+      c.strokeStyle = "#17271d"; c.lineWidth = 2;
+      c.beginPath(); c.arc(x,y,4.5*unit,0,Math.PI*2); c.fill(); c.stroke();
+      if(big) queueLabel(String(checkpoint.id+1),checkpoint,45,-8*unit,13);
+    }
     const [sx, sy] = screen(spawn);
     c.fillStyle = "#fff";
     c.strokeStyle = "#17271d";
@@ -339,7 +391,10 @@ export function navigation(
     c.lineTo(sx, sy - 2 * unit);
     c.fill();
     c.stroke();
-    if (big) text("START", spawn, "#fff", 29 * unit);
+    if (big) {
+      queueLabel("START", spawn, 95, 22 * unit, 15);
+      flushLabels();
+    }
     if (waypoint) {
       let [a, b] = screen(waypoint);
       const dist = Math.hypot(
@@ -441,13 +496,14 @@ export function navigation(
         drag = undefined;
         if (full.hasPointerCapture(e.pointerId)) full.releasePointerCapture(e.pointerId);
         panel.inert = true;
-        get("#destination").textContent = "Preparing teleport destination?";
-        try { await teleport(p); }
+        get("#destination").textContent = "Preparing teleport...";
+        try { await teleport(p); get("#destination").textContent = "No waypoint selected"; }
         catch (error) { get("#destination").textContent = error instanceof Error ? error.message : "Teleport failed"; }
         finally { panel.inert = false; }
         return;
       }
       if (
+        accessible(p.x,p.z) &&
         p.x >= bounds.minX &&
         p.x <= bounds.maxX &&
         p.z >= bounds.minZ &&

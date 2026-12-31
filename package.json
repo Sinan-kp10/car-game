@@ -1,11 +1,12 @@
 {
   "name": "trailforge",
-  "version": "1.9.0",
+  "version": "1.11.0",
   "description": "",
   "scripts": {
     "test": "node --experimental-strip-types tests/h-pattern.mjs && node --experimental-strip-types tests/tests.mjs && node --experimental-strip-types tests/routes.mjs && node --experimental-strip-types tests/trail-test.mjs && node --experimental-strip-types tests/gps-test.mjs && node tests/stability.mjs",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
+    "build:wasm": "cargo build --manifest-path crates/trailforge-core/Cargo.toml --release --target wasm32-unknown-unknown && node -e \"require('fs').copyFileSync('crates/trailforge-core/target/wasm32-unknown-unknown/release/trailforge_core.wasm','public/wasm/trailforge_core.wasm')\"",
     "preview": "vite preview",
     "test:valley": "node tests/traffic-test.mjs && node tests/journey.mjs --traffic",
     "format": "prettier --write src tests",

@@ -17,7 +17,6 @@ export const controls = {
   map: "Tab",
   panel: "KeyK",
   pause: "Escape",
-  debug: "F3",
   selector: "ShiftLeft",
 } as const;
 export type Action = keyof typeof controls;

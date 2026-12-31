@@ -1,3 +1,4 @@
+import type { VegetationAssets } from "../rendering/vegetation";
 import * as T from "three";
 import { random, clamp } from "./map.ts";
 import { highlandSummit } from "./network.ts";
@@ -50,7 +51,7 @@ export function valleyFloorY(x: number, z: number) {
  * Builds the unreachable Western Ghats panoramic landscape & distant valley village.
  * Pure low-poly instanced scenery: ZERO physics colliders, ZERO NPCs, ZERO dynamic lights.
  */
-export function buildPanorama(scene: T.Scene) {
+export function buildPanorama(scene: T.Scene, vegetation: VegetationAssets) {
   const group = new T.Group();
   const rng = random(71829);
   const resources: (T.BufferGeometry | T.Material)[] = [];
@@ -276,28 +277,25 @@ export function buildPanorama(scene: T.Scene) {
   roofs.computeBoundingSphere();
   resources.push(wallGeo, wallMat, roofGeo, roofMat);
 
-  // Instanced low-poly tree crowns scattered around the valley & village streets
-  const crownGeo = new T.IcosahedronGeometry(1, 0);
-  const crownMat = new T.MeshStandardMaterial({ roughness: 0.98 });
-  const treeCount = 260;
-  const trees = new T.InstancedMesh(crownGeo, crownMat, treeCount);
-  for (let i = 0; i < treeCount; i++) {
-    const r = 45 + rng() * 340;
-    const ang = rng() * Math.PI * 2;
-    const tx = villageCx + Math.cos(ang) * r * 1.5;
-    const tz = villageCz + Math.sin(ang) * r * 0.9;
-    const ty = valleyFloorY(tx, tz);
-    const s = 6 + rng() * 8;
-    dummy.position.set(tx, ty + s * 0.55, tz);
-    dummy.rotation.set(0, rng() * Math.PI, 0);
-    dummy.scale.set(s * 1.15, s * 0.92, s * 1.15);
-    dummy.updateMatrix();
-    trees.setMatrixAt(i, dummy.matrix);
-    const gShade = 0.72 + rng() * 0.42;
-    trees.setColorAt(i, c.setRGB(0.16 * gShade, 0.29 * gShade, 0.16 * gShade));
+  // The unreachable valley reuses the GLB's lowest LOD in spatial batches.
+  const treeMaterial = vegetation.treeMaterial.clone();
+  const forest = new T.Group(), cells = new Map<string, { variant: number; matrices: T.Matrix4[] }>();
+  for (let i = 0; i < 260; i++) {
+    const r = 45 + rng() * 340, angle = rng() * Math.PI * 2;
+    const x = villageCx + Math.cos(angle) * r * 1.5, z = villageCz + Math.sin(angle) * r * .9;
+    const variant = i % 3, key = Math.floor(x / 192) + "/" + Math.floor(z / 192) + "/" + variant;
+    if (!cells.has(key)) cells.set(key, { variant, matrices: [] });
+    dummy.position.set(x, valleyFloorY(x, z), z);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0); dummy.scale.setScalar(10 + rng() * 9);
+    dummy.updateMatrix(); cells.get(key)!.matrices.push(dummy.matrix.clone());
   }
-  trees.computeBoundingSphere();
-  resources.push(crownGeo, crownMat);
+  for (const { variant, matrices } of cells.values()) {
+    const trees = new T.InstancedMesh(vegetation.trees[variant][2], treeMaterial, matrices.length);
+    trees.name = "GLB distant grove";
+    matrices.forEach((m, i) => trees.setMatrixAt(i, m));
+    trees.computeBoundingSphere(); forest.add(trees);
+  }
+  resources.push(treeMaterial);
 
   // Subtle warm emissive village lights for dusk/night (ZERO dynamic point lights!)
   const lightGeo = new T.BoxGeometry(2.6, 2.6, 2.6);
@@ -325,7 +323,7 @@ export function buildPanorama(scene: T.Scene) {
 
   // Group distant village detail for distance-based LOD visibility.
   const villageGroup = new T.Group();
-  villageGroup.add(walls, roofs, trees, lights);
+  villageGroup.add(walls, roofs, forest, lights);
   group.add(villageGroup);
   scene.add(group);
 
@@ -341,6 +339,7 @@ export function buildPanorama(scene: T.Scene) {
     },
     dispose() {
       scene.remove(group);
+      forest.traverse(o => { if (o instanceof T.InstancedMesh) o.dispose(); });
       for (const r of resources) r.dispose();
     },
   };
