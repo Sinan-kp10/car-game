@@ -1,15 +1,14 @@
+import type { VegetationAssets } from "./vegetation";
 import { tireParticles } from "./particles";
-import { atmosphere } from "./atmosphere";
-import { skyEnvironment } from "./environment";
 import { winchView } from "../ui/winch";
-import { materialDetail, surfaceMaps } from "./surfaces";
+import { materialDetail, envPbrMaps } from "./surfaces";
 import { mudSystem } from "../world/mud";
 import {
   rockSystem,
   buildRockGeometries,
   createRockMaterial,
 } from "../world/rocks";
-import { WorldStream } from "./streaming";
+import { StreamView, WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -17,17 +16,23 @@ import { ground } from "../world/map";
 import { suv } from "../vehicle/suv";
 import type { Drive } from "../vehicle/drive";
 import { landscape } from "../world/world";
+import { selectedMap, routeMaps } from "../world/expeditions.ts";
+import type { buildPanorama as BuildPanoramaFn } from "../world/panorama";
 const V = T.Vector3;
+const earthImages = new WeakMap<T.Texture, HTMLImageElement>();
 export function view(
   renderer: T.WebGLRenderer,
   d: Drive,
   earth: T.Texture,
-  plants: T.Texture,
+  vegetation: VegetationAssets,
   signal: AbortSignal,
   vehicleModel?: T.Object3D,
   hdrEnv?: T.DataTexture,
   onWinchCursor = () => {},
+  shared = new Set<{ dispose(): void }>(),
+  buildPanorama?: typeof BuildPanoramaFn,
 ) {
+  const biome = selectedMap?.biome ?? routeMaps[0].biome;
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(57, 1, 0.08, 5200),
     { car, update, finish, driver, configure } = suv(vehicleModel);
@@ -74,6 +79,7 @@ export function view(
   let lastMode = -1;
 
   const stream = new WorldStream();
+  const streamView = new StreamView();
   const atlas = relief(d.heights);
   const rockWet = { value: 0 };
   const rockGeos = buildRockGeometries();
@@ -82,11 +88,11 @@ export function view(
     scene,
     d,
     earth,
-    plants,
-    atlas.terrain,
+    vegetation,
     stream,
     rockGeos.geos[0],
     forestRockMat,
+    buildPanorama,
   );
   const mud = mudSystem(scene);
   mudSurfaceAt = mud.surfaceAt;
@@ -100,16 +106,17 @@ export function view(
   };
   rocks.sync(d.position);
   const base = atlas.finish();
-  const sun = new T.DirectionalLight(0xfff0d4, 3.0),
-    skyLight = new T.HemisphereLight(0xc8dcf5, 0x5c5243, 1.05);
+  const sun = new T.DirectionalLight(0xfff0d4, 3.15),
+    skyLight = new T.HemisphereLight(0xc2d8f2, 0x4d4537, 0.88);
   scene.add(sun, sun.target, skyLight);
   sun.castShadow = true;
   sun.shadow.normalBias = 0.026;
   sun.shadow.bias = -0.00018;
+  sun.shadow.radius = 1.6;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
+  renderer.toneMappingExposure = 0.94;
   let envTex: T.Texture;
   let hdrTarget: T.WebGLRenderTarget | undefined;
   if (hdrEnv) {
@@ -117,7 +124,7 @@ export function view(
     pmrem.compileEquirectangularShader();
     hdrTarget = pmrem.fromEquirectangular(hdrEnv);
     envTex = hdrTarget.texture;
-    hdrEnv.dispose();
+
     pmrem.dispose();
   } else {
     const env = document.createElement("canvas");
@@ -144,7 +151,7 @@ export function view(
     envTex.colorSpace = T.SRGBColorSpace;
   }
   scene.environment = envTex;
-  scene.environmentIntensity = 0.88;
+  scene.environmentIntensity = 0.68;
   const sky = new T.Mesh(
     new T.SphereGeometry(4600, 36, 24),
     new T.ShaderMaterial({
@@ -156,24 +163,25 @@ export function view(
         warm: { value: 0 },
         time: { value: 0 },
         sunDir: { value: new T.Vector3(-0.65, 0.56, 0.28).normalize() },
+        skyTop: { value: new T.Color(biome.skyTop) },
       },
       vertexShader: `varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `
- varying vec3 dir;uniform float cloud,dusk,warm,time;uniform vec3 sunDir;
+ varying vec3 dir;uniform float cloud,dusk,warm,time;uniform vec3 sunDir,skyTop;
  float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
  float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.04;a*=.5;}return v;}
  void main(){
  vec3 n=normalize(dir);float h=max(n.y,0.);
- vec3 zenith=vec3(.11,.36,.78);
- vec3 horizon=mix(vec3(.78,.86,.93),vec3(.96,.83,.66),warm*.85);
+ vec3 zenith=skyTop;
+ vec3 horizon=mix(vec3(.72,.81,.89),vec3(.92,.78,.60),warm*.82);
  vec3 color=mix(horizon,zenith,pow(h,.46));
  float sDot=max(dot(n,normalize(sunDir)),0.);
  float sunDisc=smoothstep(.9991,.99965,sDot)*(1.-cloud*.88);
  float mDot=max(dot(n,-normalize(sunDir)),0.);
  float moonDisc=smoothstep(.9992,.9996,mDot)*dusk*(1.-cloud*.85);
- color+=vec3(1.,.90,.70)*pow(sDot,14.)*.24*(1.-cloud*.72)*(1.-dusk*.9);
- color+=vec3(1.,.97,.88)*sunDisc*2.4;
+ color+=vec3(1.,.88,.68)*pow(sDot,14.)*.18*(1.-cloud*.72)*(1.-dusk*.9);
+ color+=vec3(1.,.96,.86)*sunDisc*1.9;
  vec2 cuv=n.xz/(h+.18)*1.5+vec2(time*.008,time*.003);
  float cMask=smoothstep(mix(.52,.22,cloud),mix(.82,.68,cloud),fbm(cuv))*smoothstep(0.,.14,h);
  vec3 cLight=mix(vec3(.96,.95,.92),vec3(.62,.66,.70),cloud*.75);
@@ -194,8 +202,6 @@ export function view(
     }),
   );
   scene.add(sky);
-  const environment = skyEnvironment(renderer, scene, sky, envTex);
-  const post = atmosphere(renderer, sun, car);
   renderer.info.autoReset = false;
   const fog = (scene.fog = new T.FogExp2(0xffefd4, 0.006));
   const waterEnv = { sunDir: new V(), sunColor: sun.color, night: 0, cloud: 0, fogColor: fog.color };
@@ -230,24 +236,26 @@ export function view(
   const dustMap = new T.CanvasTexture(puff);
   const particles = tireParticles(scene, dustMap);
   const shadow = new T.Mesh(
-    new T.PlaneGeometry(3.72, 7.3),
+    new T.PlaneGeometry(3.2, 6.2),
     new T.MeshBasicMaterial({
       map: dustMap,
       color: 0x000000,
       transparent: true,
       depthWrite: false,
-      opacity: 0.87,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      opacity: 0.42,
     }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = -0.844;
   scene.add(shadow);
   const contactMat = shadow.material.clone();
-  contactMat.opacity = 0.35;
+  contactMat.opacity = 0.46;
   const contacts = d.wheels.map(() => {
     const m = shadow.clone();
     m.material = contactMat;
-    m.scale.set(0.21, 0.145, 1);
+    m.scale.set(0.24, 0.165, 1);
     scene.add(m);
     return m;
   });
@@ -255,24 +263,28 @@ export function view(
     new V(1, 0, 0),
     -Math.PI / 2,
   );
-  // Ring buffer of short ground-aligned tyre prints
+  // Bounded ring buffer of tyre skid marks created strictly during heavy braking skids.
+  const MAX_MARKS = 160;
+  const MARK_LIFE = 22;
   const marks = new T.InstancedMesh(
-    new T.PlaneGeometry(0.29, 0.47).rotateX(-Math.PI / 2),
+    new T.PlaneGeometry(0.27, 0.42).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({
-      color: 0x231409,
+      color: 0x1b140f,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.18,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       depthWrite: false,
     }),
-    380,
+    MAX_MARKS,
   );
   marks.count = 0;
   marks.frustumCulled = false;
   scene.add(marks);
   const stamp = new T.Object3D(),
-    previous = [new V(), new V()];
+    markAge = new Float32Array(MAX_MARKS),
+    markHidden = new T.Matrix4().makeScale(0, 0, 0),
+    previous = Array.from({ length: 4 }, () => new V());
   let mark = 0;
   const state = {
     quality: 1,
@@ -292,43 +304,73 @@ export function view(
   let resolution = 1,
     budgetTime = 0,
     budgetFrames = 0;
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const loadRadii = [250, 360, 480];
+  const unloadRadii = [350, 490, 650];
   function resize() {
     renderer.setPixelRatio(
       Math.min(
         devicePixelRatio,
         state.quality === 0
-          ? Math.min(0.68, 1152 / innerWidth, 720 / innerHeight) * resolution
-          : [0.68, 1, 1.45][state.quality],
+          ? Math.max(0.78, Math.min(0.88, 1280 / innerWidth, 720 / innerHeight) * resolution)
+          : [0.88, 1.0, 1.35][state.quality],
       ),
     );
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   }
-  const original = [earth.image, plants.image];
-  const surfaceSources = Object.values(surfaceMaps).map((texture) => ({
-    texture,
-    image: texture.image,
-  }));
+  const original = earthImages.get(earth) ?? earth.image;
+  earthImages.set(earth, original);
+  const atlasCache = new Map<string, HTMLCanvasElement>();
+  function getScaledImage(
+    cacheKey: string,
+    image: HTMLImageElement | HTMLCanvasElement,
+    limit: number,
+    cache?: Map<number, HTMLCanvasElement>,
+  ) {
+    const maxDim = Math.max(image.width, image.height);
+    if (limit <= 0 || maxDim <= limit) return image;
+    if (cache) {
+      let c = cache.get(limit);
+      if (!c) {
+        c = document.createElement("canvas");
+        const s = limit / maxDim;
+        c.width = Math.max(1, Math.round(image.width * s));
+        c.height = Math.max(1, Math.round(image.height * s));
+        c.getContext("2d")!.drawImage(image, 0, 0, c.width, c.height);
+        cache.set(limit, c);
+      }
+      return c;
+    }
+    const key = cacheKey + ":" + limit;
+    let c = atlasCache.get(key);
+    if (!c) {
+      c = document.createElement("canvas");
+      const s = limit / maxDim;
+      c.width = Math.max(1, Math.round(image.width * s));
+      c.height = Math.max(1, Math.round(image.height * s));
+      c.getContext("2d")!.drawImage(image, 0, 0, c.width, c.height);
+      atlasCache.set(key, c);
+    }
+    return c;
+  }
   function quality(q: number) {
-    state.quality = q;
-    materialDetail.value = [.3,.7,1][q];
+    const clamped = Math.max(0, Math.min(2, Math.round(q)));
+    state.quality = clamped;
+    vegetation.setQuality(clamped, maxAniso);
+    materialDetail.value = [0.6, 0.82, 1.0][clamped];
     resolution = 1;
     budgetTime = budgetFrames = 0;
-    finish(q);
-    for (const { texture, image } of surfaceSources) {
-      texture.dispose();
-      if (q === 0) {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 512;
-        canvas.getContext("2d")!.drawImage(image, 0, 0, 512, 512);
-        texture.image = canvas;
-      } else texture.image = image;
-      texture.anisotropy = [1, 4, 8][q];
-      texture.needsUpdate = true;
-    }
+    finish(clamped, maxAniso);
+    const pbrAniso = Math.min(maxAniso, [2, 4, 8][clamped]);
+    for (const tex of Object.values(envPbrMaps))
+      if (tex.anisotropy !== pbrAniso) {
+        tex.anisotropy = pbrAniso;
+        tex.needsUpdate = true;
+      }
     resize();
-    const range = [16, 26, 39][q];
+    const range = [18, 26, 39][clamped];
     Object.assign(sun.shadow.camera, {
       left: -range,
       right: range,
@@ -338,57 +380,86 @@ export function view(
       far: 161,
     });
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.mapSize.setScalar([512, 1024, 2048][q]);
-    renderer.shadowMap.enabled = q > 0;
-    renderer.shadowMap.autoUpdate = false;
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
-    for (const [i, texture] of [earth, plants].entries()) {
-      texture.dispose();
-      if (q === 2) texture.image = original[i];
-      else {
-        const reduced = document.createElement("canvas");
-        reduced.width = reduced.height = [768, 1024][q];
-        reduced
-          .getContext("2d")!
-          .drawImage(original[i], 0, 0, reduced.width, reduced.height);
-        texture.image = reduced;
-      }
-      texture.needsUpdate = true;
+    sun.shadow.radius = [1.0, 1.35, 1.6][clamped];
+    const mapSize = [512, 1024, 2048][clamped];
+    if (sun.shadow.mapSize.x !== mapSize) {
+      sun.shadow.mapSize.setScalar(mapSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
     }
-    earth.anisotropy = [1, 4, 8][q];
-    earth.needsUpdate = true;
-    renderer.shadowMap.type = q === 2 ? T.PCFSoftShadowMap : T.PCFShadowMap;
-    rain.geometry.setDrawRange(0, [900, 2400, 4800][q]);
-    // The shadow and material variants change with quality. Warm the other view while settings cover the canvas.
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    for (const texture of [earth]) {
+      const nextImage =
+        clamped >= 2
+          ? original
+          : getScaledImage("earth", original, 1024);
+      if (texture.image !== nextImage) {
+        texture.dispose();
+        texture.image = nextImage;
+        texture.needsUpdate = true;
+      }
+    }
+    const earthAniso = Math.min(maxAniso, [2, 4, 8][clamped]);
+    if (earth.anisotropy !== earthAniso) {
+      earth.anisotropy = earthAniso;
+      earth.needsUpdate = true;
+    }
+    rain.geometry.setDrawRange(0, [900, 2400, 4200][clamped]);
+    forceShadow = true;
+    // Warm both views synchronously so shadow/material variants stay compiled.
     if (lastMode !== -1) {
       const previous = state.mode;
       state.mode = 1 - previous;
       state.snap = true;
+      renderer.shadowMap.needsUpdate = true;
       render(0, 1);
       state.mode = previous;
       state.snap = true;
+      renderer.shadowMap.needsUpdate = true;
       render(0, 1);
     }
   }
+  const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+  async function applyQuality(q: number, onProgress?: (p: number) => void) {
+    const clamped = Math.max(0, Math.min(2, Math.round(q)));
+    const prevQ = state.quality;
+    try {
+      onProgress?.(0.2);
+      await nextFrame();
+      quality(clamped);
+      onProgress?.(0.75);
+      if (lastMode !== -1) {
+        await stream.warm(d.position, loadRadii[clamped], () => {});
+        state.snap = true;
+        forceShadow = true;
+        renderer.shadowMap.needsUpdate = true;
+        render(0, 1);
+      }
+      onProgress?.(1);
+    } catch (err) {
+      quality(prevQ);
+      throw err;
+    }
+  }
   window.addEventListener("resize", resize, { signal });
-  const evening = new T.Color(0x17233b),
+  const evening = new T.Color(0x141f33),
     skyTone = new T.Color(),
     sunTone = new T.Color(),
-    warmSun = new T.Color(0xffb477),
-    moonSun = new T.Color(0xa3b4d0);
-  let shadowAge = 1;
-  const lastShadowPosition = new V(Infinity, Infinity, Infinity);
+    warmSun = new T.Color(0xffae6e),
+    moonSun = new T.Color(0x9fb2cf);
+  let forceShadow = true,
+    lastShadowTime = -Infinity,
+    lastShadowPos = new V(1e9, 0, 1e9),
+    lastShadowSun = new V(0, 0, 0),
+    lastShadowW = -1,
+    lastShadowRevision = -1;
+  const cachedShadowMatrix = new T.Matrix4();
   function render(dt: number, alpha: number) {
     renderer.info.reset();
     time += dt;
-    shadowAge += dt;
-    if (state.quality > 0 && (state.snap || shadowAge >= (state.quality === 2 ? 1/45 : 1/24) || lastShadowPosition.distanceToSquared(d.position) > 1)) {
-      renderer.shadowMap.needsUpdate = true;
-      shadowAge = 0;
-      lastShadowPosition.copy(d.position);
-    }
-    update(d, alpha);
+    update(d, alpha, sky.material.uniforms.dusk.value);
     const p = car.position,
       q = state.quality,
       w = state.weather;
@@ -403,13 +474,13 @@ export function view(
     const warm = (sky.material.uniforms.warm.value +=
       (targetWarm - sky.material.uniforms.warm.value) * blend);
     scene.environmentIntensity =
-      [0.88, 0.72, 0.58, 0.65][w] * (1 - night * 0.72);
+      [0.68, 0.60, 0.50, 0.56][w] * (1 - night * 0.72);
     renderer.toneMappingExposure +=
       ([0.92, 0.98, 1.0, 0.96][w] * (1 + night * 0.22) -
         renderer.toneMappingExposure) *
       blend;
     sunTone
-      .setHex(0xfffaf0)
+      .setHex(biome.sunTint)
       .lerp(warmSun, warm * 0.68)
       .lerp(moonSun, night);
     sun.color.lerp(sunTone, blend);
@@ -433,18 +504,17 @@ export function view(
     sky.material.uniforms.cloud.value +=
       ((w ? 1 : 0) - sky.material.uniforms.cloud.value) * blend;
     sky.position.copy(p);
-    environment.update(time, night, sky.material.uniforms.cloud.value, warm, q, sky.material.uniforms.sunDir.value);
-    skyLight.color.copy(skyTone.setHex(0xc8dcf5).lerp(moonSun, night).lerp(warmSun, warm * .12));
-    skyLight.groundColor.setHex(0x5c5243).multiplyScalar(1 - night * .65);
+    skyLight.color.copy(skyTone.setHex(0xc2d8f2).lerp(moonSun, night).lerp(warmSun, warm * .12));
+    skyLight.groundColor.setHex(0x4d4537).multiplyScalar(1 - night * .65);
     fog.color.lerp(
       skyTone
-        .setHex([0xdce6ef, 0xb8c4cc, 0x849198, 0xcfd6d4][w])
+        .setHex(biome.fogHex[w])
         .lerp(sunTone.setHex(0xffb88a), warm * 0.5)
         .lerp(evening, night),
       blend,
     );
     const fogBlend = 1 - Math.exp(-dt * 2.5);
-    const baseWeatherFog = [0.00072, 0.00125, 0.0022, 0.0072][w];
+    const baseWeatherFog = [0.00072, 0.00125, 0.0022, 0.0072][w] * biome.fogScale;
     const summitClear =
       w === 3
         ? 0.08
@@ -460,9 +530,12 @@ export function view(
     fog.density += (targetFog - fog.density) * fogBlend;
     const dayScale = Math.max(0.24, 1 - night * 0.8);
     sun.intensity +=
-      ([2.95, 0.95, 0.44, 0.58][w] * dayScale - sun.intensity) * blend;
+      ([3.15, 1.0, 0.46, 0.6][w] * dayScale - sun.intensity) * blend;
+    sun.shadow.intensity +=
+      ([1.0, 0.65, 0.45, 0.3][w] * (1 - night * 0.45) - sun.shadow.intensity) *
+      blend;
     skyLight.intensity +=
-      ([1.08, 1.2, 0.96, 1.32][w] * (1 - night * 0.64) - skyLight.intensity) *
+      ([0.88, 1.15, 0.92, 1.25][w] * (1 - night * 0.64) - skyLight.intensity) *
       blend;
     sun.position.set(p.x + lightOffX, p.y + lightOffY, p.z + lightOffZ);
     sun.target.position.copy(p);
@@ -487,7 +560,7 @@ export function view(
     (rain.material as T.LineBasicMaterial).opacity = 0.37 * d.raining;
     if (rain.visible) {
       rain.position.copy(p);
-      for (let i = 0; i < drops.length; i += 6) {
+      for (let i = 0; i < rain.geometry.drawRange.count * 3; i += 6) {
         drops[i + 1] =
           ((drops[i + 1] + 18 - dt * 16) % 18) -
           2 * (drops[i + 1] > 18 ? 1 : 0);
@@ -496,43 +569,61 @@ export function view(
       }
       rain.geometry.attributes.position.needsUpdate = true;
     }
-    for (let j = 0; j < 2; j++) {
-      const wheel = d.wheels[j + 2],
-        point = wheel.point,
-        soft =
-          wheel.kind === "mud" ||
-          wheel.kind === "sand" ||
-          wheel.kind === "dirt" ||
-          wheel.kind === "deep" ||
-          wheel.kind === "grass",
-        shouldMark = soft
-          ? wheel.slip > 0.08 || Math.abs(d.speed) > 1.5
-          : wheel.slip > 0.25;
+    // Generate skid marks strictly during heavy braking when a wheel actually skids.
+    const yawNow = bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y;
+    const isHeavySkid = d.braking && Math.abs(d.speed) > 2.8;
+    for (let j = 0; j < 4; j++) {
+      const wheel = d.wheels[j],
+        point = wheel.point;
       if (
+        isHeavySkid &&
         wheel.contact &&
         wheel.kind !== "water" &&
         wheel.kind !== "wood" &&
-        shouldMark &&
+        wheel.slip > 0.35 &&
         previous[j].distanceToSquared(point) > 0.145
       ) {
         stamp.position.copy(point);
-        stamp.position.y += 0.025;
+        stamp.position.y += 0.022;
         stamp.quaternion.setFromUnitVectors(upAxis, wheel.normal);
-        stamp.rotateY(bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y);
+        stamp.rotateY(yawNow);
+        stamp.scale.set(1, 1, 1);
         stamp.updateMatrix();
-        marks.setMatrixAt(mark++ % 380, stamp.matrix);
-        marks.count = Math.min(380, mark);
+        const slot = mark++ % MAX_MARKS;
+        marks.setMatrixAt(slot, stamp.matrix);
+        markAge[slot] = time;
+        marks.count = Math.min(MAX_MARKS, mark);
         marks.instanceMatrix.needsUpdate = true;
         previous[j].copy(point);
       }
     }
-    shadow.visible = q === 0 && d.wheels.some((w) => w.contact);
-    shadow.position.set(p.x, ground(p.x, p.z) + 0.018, p.z);
-    shadow.rotation.set(
-      -Math.PI / 2,
-      0,
-      -bodyAngles.setFromQuaternion(car.quaternion, "YXZ").y,
-    );
+    if (marks.count > 0 && dt > 0) {
+      let expired = false;
+      for (let i = 0; i < marks.count; i++) {
+        if (markAge[i] >= 0 && time - markAge[i] > MARK_LIFE) {
+          marks.setMatrixAt(i, markHidden);
+          markAge[i] = -1;
+          expired = true;
+        }
+      }
+      if (expired) marks.instanceMatrix.needsUpdate = true;
+    }
+    // Keep soft under-body AO shadow + per-wheel contact shadows aligned to ground slope.
+    let groundY = ground(p.x, p.z);
+    let groundedWheels = 0;
+    for (let i = 0; i < 4; i++) {
+      if (d.wheels[i].contact) {
+        groundY = groundedWheels === 0 ? d.wheels[i].point.y : groundY + d.wheels[i].point.y;
+        groundedWheels++;
+      }
+    }
+    if (groundedWheels > 0) groundY /= groundedWheels;
+    shadow.visible = groundedWheels > 0 || p.y - groundY < 2.2;
+    (shadow.material as T.MeshBasicMaterial).opacity =
+      (0.36 + 0.1 * [1, 0.7, 0.55, 0.45][w]) * (1 - night * 0.65);
+    contactMat.opacity = (0.46 - 0.08 * (w === 2 ? 1 : 0)) * (1 - night * 0.55);
+    shadow.position.set(p.x, groundY + 0.02, p.z);
+    shadow.rotation.set(-Math.PI / 2, 0, -yawNow);
     for (let i = 0; i < 4; i++) {
       const m = contacts[i],
         wheel = d.wheels[i];
@@ -541,12 +632,9 @@ export function view(
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
-    const lv = d.body.linvel();
-    stream.step(p, [250, 360, 480][q], lv.x, lv.z, [350, 490, 650][q]);
     waterEnv.sunDir.set(lightOffX, lightOffY, lightOffZ).normalize();
     waterEnv.night = night;
     waterEnv.cloud = sky.material.uniforms.cloud.value;
-    land(p, q, d.wet, time, night, waterEnv);
     rockWet.value = d.wet;
     rocks.sync(p);
     mud.update(d, dt, d.wet);
@@ -626,22 +714,51 @@ export function view(
       camera.lookAt(target.addScaledVector(rear, -1.38));
     }
     lastSpeed = d.speed;
+    const snapped = state.snap;
     state.snap = false;
     camera.updateMatrixWorld();
+    streamView.update(camera);
+    const velocity = d.body.linvel();
+    stream.step(p, loadRadii[q], velocity.x, velocity.z, unloadRadii[q], 3, streamView);
+    land(p, q, d.wet, time, night, waterEnv, streamView, velocity.x, velocity.z);
     winches.update(dt);
     particles.update(dt, d, q, night, camera);
-    land.water.reflect(renderer, scene, camera, q, time);
-    post.render(scene, camera, q, fog, warm);
+    const sunVec = sky.material.uniforms.sunDir.value;
+    const shadowDue = time - lastShadowTime >= [1 / 30, 1 / 45, 1 / 60][q];
+    if (
+      forceShadow ||
+      snapped ||
+      time < 2.5 ||
+      w !== lastShadowW ||
+      (shadowDue && (lastShadowRevision !== stream.revision || Math.abs(d.speed) > 0.08 ||
+        lastShadowPos.distanceToSquared(p) > 0.0025 ||
+        lastShadowSun.distanceToSquared(sunVec) > 0.00001))
+    ) {
+      renderer.shadowMap.needsUpdate = true;
+      lastShadowPos.copy(p);
+      lastShadowSun.copy(sunVec);
+      lastShadowW = w;
+      lastShadowRevision = stream.revision;
+      lastShadowTime = time;
+      forceShadow = false;
+    }
+    // updateMatrices above is also used for texel snapping. Keep the sampled
+    // matrix paired with the previous depth texture when reusing that texture.
+    const refreshShadow = renderer.shadowMap.needsUpdate;
+    if (!refreshShadow) sun.shadow.matrix.copy(cachedShadowMatrix);
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+    if (refreshShadow) cachedShadowMatrix.copy(sun.shadow.matrix);
+    // Capture after the main shadow pass; the next frame uses the finished target.
+    land.water.reflection.render(renderer, scene, camera, q, time);
   }
   function dispose() {
     winches.dispose();
-    post.dispose();
     particles.dispose();
-    environment.dispose();
-    land.water.dispose();
+    land.water.reflection.dispose();
     land.dispose();
     hdrTarget?.dispose();
-    const resources = new Set<{ dispose(): void }>([earth, plants, envTex]);
+    const resources = new Set<{ dispose(): void }>([earth, envTex]);
     scene.traverse((obj) => {
       if (obj instanceof T.InstancedMesh || obj instanceof T.BatchedMesh)
         resources.add(obj);
@@ -664,16 +781,19 @@ export function view(
     mud.dispose();
     rocks.dispose();
     forestRockMat.dispose();
-    for (const texture of Object.values(surfaceMaps)) resources.add(texture);
-    for (const r of resources) r.dispose();
+
+    for (const r of resources) if (!shared.has(r)) r.dispose();
+    renderer.renderLists.dispose();
   }
   return {
     render,
-    ...(import.meta.env.DEV ? {
-      prepareTeleport: (point: T.Vector3) => stream.warm(point, 180, () => {}),
-    } : {}),
+      prepareTeleport: async (point: T.Vector3) => {
+        await stream.warm(point, loadRadii[state.quality], () => {});
+        rocks.sync(point);
+        state.snap = true;
+      },
     async prepare(progress: (done: number, total: number) => void) {
-      await stream.warm(d.position, [250, 360, 480][state.quality], progress);
+      await stream.warm(d.position, loadRadii[state.quality], progress);
       state.snap = true;
       renderer.shadowMap.needsUpdate = true;
       render(0, 1);
@@ -701,14 +821,15 @@ export function view(
     },
     state,
     quality,
+    applyQuality,
     base,
     winches,
     dispose,
     restart() {
       mark = marks.count = 0;
+      markAge.fill(-1);
       particles.reset();
       for (const v of previous) v.setScalar(0);
     },
-    visible: () => scene.children.reduce((n, o) => n + Number(o.visible), 0),
   };
 }

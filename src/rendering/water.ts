@@ -16,9 +16,9 @@ export function waterSurface() {
   const time = { value: 0 },
     rain = { value: 0 },
     detail = { value: 1 },
-    skyTopU = { value: new T.Color(0x3a6fa8) },
+    skyTopU = { value: new T.Color(0x5c7588) },
     skyHorizU = { value: new T.Color(0xc8d8e6) },
-    cloudSkyColor = new T.Color(0x5d6a75),
+    cloudSkyColor = new T.Color(0x6c7780),
     nightSkyColor = new T.Color(0x0b1630);
   const wakes = {
     value: Array.from({ length: 8 }, () => new T.Vector4(0, 0, 0, -10)),
@@ -26,14 +26,14 @@ export function waterSurface() {
   let wakeIdx = 0;
   const material = new T.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.1,
+    roughness: 0.13,
     metalness: 0,
     transparent: true,
     opacity: 0.88,
     depthWrite: false,
     ior: 1.333,
-    specularIntensity: 1,
-    envMapIntensity: 0.9,
+    specularIntensity: 0.55,
+    envMapIntensity: 0.58,
   });
   material.name = "depth-water";
   const reflection = waterReflection(material);
@@ -103,44 +103,43 @@ export function waterSurface() {
           "#include <color_fragment>",
           `#include <color_fragment>
         if(depth<=0.) discard;
-        float absorption=1.-exp(-depth*mix(1.8,6.0,silt));
-        vec3 tint=mix(vec3(.048,.118,.092),vec3(.165,.112,.062),silt);
+        float absorption=1.-exp(-depth*mix(1.75,5.2,silt));
+        vec3 tint=mix(vec3(.052,.086,.066),vec3(.135,.098,.058),silt);
         // Transmission uses the actual terrain already behind the surface.
         vec2 bend=vec2(sin(waterPoint.z*2.1+waterTime*.7),cos(waterPoint.x*1.7-waterTime*.9));
         // Dynamic sky/horizon Fresnel reflection & subtle sunlit/moonlit glint (no extra render pass)
         vec3 N=normalize(vNormal), V=normalize(vViewPosition);
         vec3 reflDir=inverseTransformDirection(reflect(-V,N),viewMatrix);
         float reflElev=clamp(reflDir.y*.5+.5,0.,1.);
-        vec3 skyRefl=mix(waterSkyHoriz,waterSkyTop,pow(reflElev,.65));
-        vec4 reflected=waterReflectionMatrix*vec4(waterPoint,1.);
-        vec2 reflectionUV=reflected.xy/max(reflected.w,.001);
-        reflectionUV+=bend*.0015*min(depth,1.);
-        float edge=smoothstep(0.,.06,min(min(reflectionUV.x,reflectionUV.y),min(1.-reflectionUV.x,1.-reflectionUV.y)));
-        float fresnel=.03+.97*pow(1.-clamp(abs(dot(N,V)),0.,1.),4.6);
+        vec3 skyRefl=mix(waterSkyHoriz,waterSkyTop,pow(reflElev,.65))*.86;
+        float fresnel=clamp(.025+.82*pow(1.-clamp(abs(dot(N,V)),0.,1.),4.2),0.,.78);
         diffuseColor.rgb=tint;
         diffuseColor.a=1.;`,
         )
         .replace(
           "#include <opaque_fragment>",
           `// Fresnel uses the disturbed normal; wakes also distort local reflections.
-          fresnel=.02+.98*pow(1.-clamp(abs(dot(normal,V)),0.,1.),5.);
-          reflectionUV+=(wave+vec2(ripple))*.025;
-          if(waterReflectionStrength>.5 && abs(waterPoint.y-waterReflectionPlane)<.025 && reflected.w>0.)
-            skyRefl=mix(skyRefl,texture2D(waterReflection,clamp(reflectionUV,.001,.999)).rgb,edge);
+          fresnel=clamp(.02+.80*pow(1.-clamp(abs(dot(normal,V)),0.,1.),4.6),0.,.76);
+          vec4 projected=waterReflectionMatrix*vec4(waterPoint,1.);
+          vec2 reflectionUV=projected.xy/max(projected.w,.0001)+wave*.10;
+          float inside=step(0.,reflectionUV.x)*step(reflectionUV.x,1.)*step(0.,reflectionUV.y)*step(reflectionUV.y,1.);
+          float planeMatch=1.-smoothstep(.04,.12,abs(waterPoint.y-waterReflectionPlane));
+          vec3 localReflection=texture2D(waterReflection,clamp(reflectionUV,.002,.998)).rgb;
+          skyRefl=mix(skyRefl,localReflection,waterReflectionStrength*inside*planeMatch*step(.001,projected.w)*.86);
           float coverage=fresnel+(1.-fresnel)*absorption;
           // Normalize for straight-alpha blending: reflection must not be
           // multiplied by water transparency a second time.
           outgoingLight=(outgoingLight*absorption*(1.-fresnel)+skyRefl*fresnel)/max(coverage,.001);
           // Subtle white foam collar & riffle shimmer around exposed rocks (stronger in flowing rivers).
-          float rockFoam=clamp(smoothstep(.12,.92,rockNear)*smoothstep(.18,.88,rockTurb)*mix(.10,.44,rockFlow),0.,.46);
-          float shoreFoam=smoothstep(.04,.005,depth)*smoothstep(0.,.008,depth)*rockFlow*.09;
-          float foam=clamp(rockFoam+shoreFoam,0.,.48);
-          outgoingLight=mix(outgoingLight,vec3(.86,.91,.92),foam);
-          diffuseColor.a=clamp(coverage*smoothstep(0.,.035,depth)+foam*.38,0.,1.);
+          float rockFoam=clamp(smoothstep(.12,.92,rockNear)*smoothstep(.18,.88,rockTurb)*mix(.08,.36,rockFlow),0.,.40);
+          float shoreFoam=smoothstep(.045,.006,depth)*smoothstep(0.,.009,depth)*rockFlow*.07;
+          float foam=clamp(rockFoam+shoreFoam,0.,.42);
+          outgoingLight=mix(outgoingLight,vec3(.82,.87,.88),foam);
+          diffuseColor.a=clamp(coverage*smoothstep(0.,.045,depth)+foam*.32,0.,1.);
           #include <opaque_fragment>`,
         );
   };
-  material.customProgramCacheKey = () => "basin-water-v6";
+  material.customProgramCacheKey = () => "basin-water-planar-v2";
   function depth(mesh: T.Mesh, turbidity = 0.08) {
     mesh.updateMatrixWorld(true);
     const pos = mesh.geometry.getAttribute("position"),
@@ -168,7 +167,7 @@ export function waterSurface() {
     // and diagonal moire lines; riverbed terrain & submerged rocks already receive real shadows.
     mesh.receiveShadow = false;
     mesh.renderOrder = 2;
-    if (values.some(value => value > 0)) reflection.add(mesh);
+    reflection.add(mesh);
   }
   function bindRocks(
     meshes: T.Mesh[],
@@ -221,10 +220,9 @@ export function waterSurface() {
   }
   return {
     material,
+    reflection,
     depth,
     bindRocks,
-    reflect: reflection.render,
-    dispose: reflection.dispose,
     update(
       t: number,
       wet: number,
@@ -234,13 +232,14 @@ export function waterSurface() {
       raining = wet,
       env?: WaterEnv,
     ) {
+      const qi = Math.max(0, Math.min(2, q));
       time.value = t;
       rain.value = raining;
-      detail.value = [0.35, 0.75, 1.0][q];
+      detail.value = [0.6, 0.85, 1.0][qi];
       if (env) {
-        skyHorizU.value.copy(env.fogColor);
+        skyHorizU.value.copy(env.fogColor).multiplyScalar(1 - env.night * 0.25);
         skyTopU.value
-          .setHex(0x1f5ca8)
+          .setHex(0x4b6374)
           .lerp(cloudSkyColor, env.cloud * 0.72)
           .lerp(nightSkyColor, env.night);
       }

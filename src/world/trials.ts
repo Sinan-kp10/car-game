@@ -1,3 +1,4 @@
+import { routeEnabled, inMap } from "./expeditions.ts";
 import { trails } from "./network.ts";
 import type { Drive } from "../vehicle/drive.ts";
 import { distanceXZ } from "../navigation/gps.ts";
@@ -8,7 +9,7 @@ export const trials = [4, 6, 7, 9, 13, 19, 20].map((i) => {
       (_, j) => j >= 2 && j < points.length - 2 && (j - 2) % 4 === 0,
     );
   if (distanceXZ(gates.at(-1)!, points.at(-2)!) > 5) gates.push(points.at(-2)!);
-  return { name, gates };
+  return { id:i, name, gates };
 });
 export function challenges(hud: HTMLElement, notify: (s: string) => void) {
   const card = document.createElement("div");
@@ -31,7 +32,7 @@ export function challenges(hud: HTMLElement, notify: (s: string) => void) {
       return;
     }
     if (!active) {
-      active = trials.find((t) => distanceXZ(t.gates[0], d.position) < 4.6);
+      active = trials.find((t) => routeEnabled(t.id) && inMap(t.gates[0].x,t.gates[0].z) && distanceXZ(t.gates[0], d.position) < 4.6);
       if (!active) return;
       gate = 1;
       time = 0;

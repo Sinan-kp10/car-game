@@ -1,6 +1,9 @@
-import { loadSurfaceMaps } from "./rendering/surfaces";
-import { loadMudMaps } from "./world/mud";
-import { loadRockMaps } from "./world/rocks";
+import { routeMaps, selectMap, selectedMap, accessible } from "./world/expeditions.ts";
+import { mudMaps, loadMudMaps } from "./world/mud";
+import { envPbrMaps, loadEnvPbrMaps } from "./rendering/surfaces";
+import { vegetationAssets } from "./rendering/vegetation";
+import { AdaptiveQuality, initialQuality } from "./rendering/quality";
+import { loadWasmCore } from "./wasm/core";
 import { challenges } from "./world/trials";
 import { controls as bind } from "./input/bindings";
 import { createDrivingControls, controlsMarkup } from "./ui/controls";
@@ -24,6 +27,8 @@ import {
   RotateCcw,
   RefreshCw,
   LogOut,
+  ArrowLeft,
+  Check,
 } from "lucide";
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -177,15 +182,15 @@ function input(canvas: HTMLCanvasElement) {
   );
 }
 let teleporting = false;
-function toggleMap() {
-  if (import.meta.env.DEV && teleporting) return;
+function toggleMap(force = false) {
+  if (!force && import.meta.env.DEV && teleporting) return;
   if (map.open) {
     map.hide();
     hud.hidden = false;
     playing = true;
     renderer.domElement.focus({ preventScroll: true });
     last = performance.now();
-    elapsed = frames = 0;
+    fpsStart = frames = 0;
     animation = requestAnimationFrame(loop);
   } else if (playing) {
     endDrag();
@@ -220,13 +225,11 @@ const menu = el("menu"),
   load = el("load"),
   hud = el("hud"),
   modal = document.querySelector("aside")!,
-  stats = document.querySelector("pre")!;
+  stats = el("fps");
 const presets = ["Auto", "Low", "Medium", "High"],
   weather = ["Automatic", "Sunny", "Cloudy", "Rainy", "Foggy"];
-let autoQuality = 2,
-  autoBudgetTime = 0,
-  autoBudgetFrames = 0,
-  autoCooldown = 0;
+const adaptiveQuality = new AdaptiveQuality(initialQuality(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory));
+let autoQuality = adaptiveQuality.level;
 let autoWeather = 0,
   weatherTimer = 45 + Math.random() * 45;
 const dayCycleSeconds = 15 * 60;
@@ -269,13 +272,13 @@ const defaults = {
   muted: false,
 };
 const prefs = { ...defaults };
-let hasPrefs = false;
 try {
   Object.assign(prefs, JSON.parse(localStorage.trailforge));
-  if (prefs.quality > 3) prefs.quality = 3;
+  // Migrate removed Ultra preset (4) safely to High (3).
+  if (prefs.quality >= 4) prefs.quality = 3;
+  else if (prefs.quality < 0) prefs.quality = 0;
   if (prefs.day === 5) prefs.day = 3;
   else if (prefs.day < 0 || prefs.day > 3) prefs.day = 0;
-  hasPrefs = true;
 } catch {}
 let game: ReturnType<typeof view>,
   d: Drive,
@@ -283,12 +286,15 @@ let game: ReturnType<typeof view>,
   audio: AudioBus,
   playing = false,
   paused = false,
-  debug = false,
   busy = false;
 const cluster = createHud(hud, notify);
 const shifter = createShifter(hud, () => d, signal);
 const trials = challenges(hud, notify);
 const drivingControls = createDrivingControls(hud, syncCursor);
+let run = new AbortController();
+let outsideRoute = 0;
+let sharedAssets: Promise<{earth:T.Texture; vegetation:ReturnType<typeof vegetationAssets>; vehicle:T.Object3D; hdr?:T.DataTexture; resources:Set<{dispose():void}>}> | undefined;
+
 let timeout = 0;
 const keys = new Set<string>();
 const keyboardKeys = new Set<string>();
@@ -333,8 +339,7 @@ function icons() {
   );
   if (audio) audio.master.gain.value = prefs.muted ? 0 : prefs.master / 100;
 }
-function save() {
-  hasPrefs = true;
+function save(skipQuality = false) {
   try {
     localStorage.trailforge = JSON.stringify(prefs);
   } catch {
@@ -345,9 +350,11 @@ function save() {
     syncWeather();
     syncDay();
     d.setManual(prefs.manual);
-    const targetQ =
-      prefs.quality === 0 ? autoQuality : Math.max(0, prefs.quality - 1);
-    if (game.state.quality !== targetQ) game.quality(targetQ);
+    if (!skipQuality) {
+      const targetQ =
+        prefs.quality === 0 ? autoQuality : Math.max(0, prefs.quality - 1);
+      if (game.state.quality !== targetQ) game.quality(targetQ);
+    }
   }
 }
 function fullscreen(on: boolean) {
@@ -393,9 +400,48 @@ function panel(title: string, body: string) {
     '<nav><button id="back">Back</button></nav></article>';
   el("back").onclick = close;
 }
+let applyingSettings = false;
+function createStatusOverlay(titleText: string, subText: string, routeText?: string) {
+  const overlay = document.createElement("div");
+  overlay.className = "apply-overlay";
+  overlay.setAttribute("role", "status");
+  overlay.setAttribute("aria-live", "polite");
+  overlay.innerHTML = `<div class="apply-card">
+    <div class="apply-head">
+      <span class="apply-spinner" aria-hidden="true"></span>
+      <strong class="apply-title">${titleText}</strong>
+    </div>
+    <p class="apply-sub">${subText}</p>
+    ${routeText ? `<div class="apply-route">${routeText}</div>` : ""}
+    <div class="apply-track"><div class="apply-fill"></div></div>
+  </div>`;
+  document.body.append(overlay);
+  const fill = overlay.querySelector<HTMLElement>(".apply-fill")!;
+  return {
+    progress(p: number) {
+      fill.style.width = `${Math.max(4, Math.min(100, Math.round(p * 100)))}%`;
+    },
+    dismiss() {
+      overlay.remove();
+    },
+    remove() {
+      overlay.remove();
+    },
+  };
+}
 function settings() {
-  const draft = { ...prefs, fullscreen: !!document.fullscreenElement };
+  const appliedFullscreen = !!document.fullscreenElement;
+  const draft = { ...prefs, fullscreen: appliedFullscreen };
   panel("Settings", '<section id="fields"></section>');
+  let applyBtn!: HTMLButtonElement;
+  const hasChanges = () =>
+    draft.fullscreen !== appliedFullscreen ||
+    (Object.keys(prefs) as (keyof typeof prefs)[]).some(
+      (k) => draft[k] !== prefs[k],
+    );
+  const syncApplyState = () => {
+    if (applyBtn) applyBtn.disabled = applyingSettings || !hasChanges();
+  };
   function field(name: keyof typeof draft, label: string, opts?: string[]) {
     const item = document.createElement("label"),
       v = draft[name];
@@ -411,7 +457,7 @@ function settings() {
       input.checked = !!v;
       input.value = String(v);
     }
-    input.oninput = () =>
+    input.oninput = () => {
       Object.assign(draft, {
         [name]:
           typeof v === "boolean"
@@ -420,6 +466,8 @@ function settings() {
               : (input as HTMLInputElement).checked
             : +input.value,
       });
+      syncApplyState();
+    };
     item.append(input);
     el("fields").append(item);
   }
@@ -441,18 +489,77 @@ function settings() {
     .querySelector("nav")!
     .insertAdjacentHTML(
       "beforeend",
-      '<button id="reset">Reset to defaults</button><button class="primary" id="apply">Apply</button>',
+      '<button id="reset">Reset to defaults</button><button class="primary" id="apply" disabled>Apply</button>',
     );
+  applyBtn = el("apply") as HTMLButtonElement;
+  syncApplyState();
+  const setDisabled = (disabled: boolean) => {
+    modal
+      .querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>(
+        "button, input, select",
+      )
+      .forEach((node) => {
+        node.disabled = disabled;
+      });
+    if (!disabled) syncApplyState();
+  };
+  el("back").onclick = () => {
+    if (!applyingSettings) close();
+  };
   el("reset").onclick = () => {
+    if (applyingSettings) return;
     Object.assign(draft, defaults, { fullscreen: false });
     populate();
+    syncApplyState();
   };
-  el("apply").onclick = () => {
+  applyBtn.onclick = async () => {
+    if (applyingSettings || !hasChanges()) return;
     const { fullscreen: on, ...rest } = draft;
-    fullscreen(on);
-    Object.assign(prefs, rest);
-    save();
-    close();
+    const prevPrefs = { ...prefs };
+    const prevQ = game ? game.state.quality : Math.max(0, prevPrefs.quality - 1);
+    const nextQ =
+      rest.quality === 0 ? autoQuality : Math.max(0, Math.min(2, rest.quality - 1));
+    const tierNames = ["Low", "Medium", "High"];
+    const needsGraphicsSwitch = !!game && prevQ !== nextQ;
+    const weatherChanged = rest.weather !== prevPrefs.weather;
+    const dayChanged = rest.day !== prevPrefs.day;
+    const fullscreenChanged = on !== appliedFullscreen;
+
+    applyingSettings = true;
+    setDisabled(true);
+    const routeLabel = needsGraphicsSwitch
+      ? `${prevPrefs.quality === 0 ? `Auto (${tierNames[prevQ]})` : tierNames[prevQ]} <span aria-hidden="true">&rarr;</span> ${rest.quality === 0 ? `Auto (${tierNames[nextQ]})` : tierNames[nextQ]}`
+      : undefined;
+    const overlay = createStatusOverlay(
+      "Applying settings...",
+      needsGraphicsSwitch ? "Updating graphics quality" : "Saving preferences",
+      routeLabel,
+    );
+    try {
+      // Yield one frame so the spinner renders before synchronous updates.
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      if (fullscreenChanged) fullscreen(on);
+      Object.assign(prefs, rest);
+      if (needsGraphicsSwitch) {
+        await game.applyQuality(nextQ, (p) => overlay.progress(p));
+      } else {
+        overlay.progress(0.6);
+      }
+      if (game && weatherChanged) syncWeather(0);
+      if (game && dayChanged) syncDay(0);
+      save(needsGraphicsSwitch);
+      overlay.progress(1);
+      overlay.dismiss();
+      // Return directly to the pause menu while keeping the game paused.
+      close();
+    } catch {
+      Object.assign(prefs, prevPrefs);
+      overlay.remove();
+      notify("Could not apply settings");
+    } finally {
+      applyingSettings = false;
+      setDisabled(false);
+    }
   };
 }
 function controls() {
@@ -494,7 +601,8 @@ function showMenu(pause: boolean) {
     b.onclick = fn;
     el("items").append(b);
   }
-  button(pause ? "Resume" : "Play", Play, start);
+  menu.classList.remove("selecting-map");
+  button(pause ? "Resume" : "Play", Play, pause ? start : showMapSelection);
   button("Settings", Settings, settings);
   button("Controls", Gamepad2, controls);
   if (pause) {
@@ -502,24 +610,8 @@ function showMenu(pause: boolean) {
       recover();
       start();
     });
-    button("Restart drive", RefreshCw, () => {
-      panel(
-        "Restart Drive?",
-        "<p>Your vehicle will return to the starting point. Current driving progress and active navigation will be reset.</p>",
-      );
-      el("back").textContent = "Cancel";
-      el("back").insertAdjacentHTML(
-        "afterend",
-        '<button class="primary" id="confirm">Restart</button>',
-      );
-      el("confirm").onclick = () => {
-        close();
-        recover(true);
-        start();
-      };
-      el("back").focus();
-    });
-    button("Main menu", LogOut, () => showMenu(false));
+    button("Restart Map", RefreshCw, () => { void restartMap(true); });
+    button("Return to Map Selection", LogOut, showMapSelection);
   } else
     button("About Game", Info, () =>
       panel(
@@ -527,6 +619,131 @@ function showMenu(pause: boolean) {
         `<section class="about"><strong>OFF-ROAD DRIVING SIMULATOR</strong><p>TrailForge is an immersive off-road driving simulator built around exploration, realistic vehicle handling and challenging terrain. Navigate dense forests, conquer steep mountain trails, cross rivers and overcome demanding obstacles using different drivetrain configurations and driving techniques.</p><p>Every trail presents a different challenge. Choose your route, control your vehicle and explore the wilderness at your own pace.</p></section>`,
       ),
     );
+}
+function disposeRun() {
+  cancelAnimationFrame(animation); playing = paused = false;
+  audio?.stop(); clearInput(); run.abort();
+  trials.reset(); game?.dispose(); d?.world.free();
+  game = undefined!; d = undefined!; map = undefined!;
+  hud.hidden = stats.hidden = true; outsideRoute = 0;
+  syncCursor();
+}
+function showMapSelection() {
+  if (busy) return;
+  if (game) disposeRun();
+  showMenu(false); menu.classList.add("selecting-map");
+  menu.querySelector(".brand")!.setAttribute("hidden", "");
+  const items = el("items");
+  items.innerHTML = "";
+  let chosen = selectedMap?.id ?? routeMaps[0].id;
+
+  const header = document.createElement("header");
+  header.className = "map-header";
+  header.innerHTML = '<h2>Select Route</h2><p class="map-intro">Three landscapes built for free-roam exploration.</p>';
+
+  const grid = document.createElement("div");
+  grid.className = "map-grid";
+  grid.setAttribute("role", "listbox");
+  grid.setAttribute("aria-label", "Available maps");
+
+  const startBtn = document.createElement("button");
+  startBtn.className = "map-start primary";
+  startBtn.type = "button";
+  const updateSelection = (id: string) => {
+    chosen = id;
+    const route = routeMaps.find((r) => r.id === id) ?? routeMaps[0];
+    for (const card of grid.querySelectorAll<HTMLButtonElement>(".map-card")) {
+      const active = card.dataset.map === route.id;
+      card.classList.toggle("selected", active);
+      card.setAttribute("aria-selected", String(active));
+    }
+    startBtn.replaceChildren(createElement(Play), `Start ${route.name}`, createElement(ChevronsRight));
+  };
+
+  for (const route of routeMaps) {
+    const card = document.createElement("button");
+    card.className = "map-card";
+    card.type = "button";
+    card.dataset.map = route.id;
+    card.setAttribute("role", "option");
+
+    const thumb = document.createElement("div");
+    thumb.className = "map-thumb";
+    const img = document.createElement("img");
+    img.src = `./assets/maps/${route.id}.webp`;
+    img.alt = `${route.name} in-game preview`;
+    img.loading = "lazy";
+    img.decoding = "async";
+    const badge = document.createElement("span");
+    badge.className = "map-badge";
+    badge.textContent = route.difficulty;
+    const check = document.createElement("span");
+    check.className = "map-check";
+    check.setAttribute("aria-hidden", "true");
+    check.append(createElement(Check));
+    thumb.append(img, badge, check);
+
+    const body = document.createElement("div");
+    body.className = "map-body";
+    const title = document.createElement("strong");
+    title.textContent = route.name;
+    const desc = document.createElement("p");
+    desc.textContent = route.description;
+    const tags = document.createElement("div");
+    tags.className = "map-tags";
+    for (const tag of route.tags) {
+      const chip = document.createElement("span");
+      chip.className = "map-tag";
+      chip.textContent = tag;
+      tags.append(chip);
+    }
+    body.append(title, desc, tags);
+    card.append(thumb, body);
+
+    card.onclick = () => updateSelection(route.id);
+    card.ondblclick = () => {
+      updateSelection(route.id);
+      selectMap(route.id);
+      void start();
+    };
+    grid.append(card);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "map-actions";
+  const back = document.createElement("button");
+  back.className = "map-back";
+  back.type = "button";
+  back.append(createElement(ArrowLeft), "Back");
+  back.onclick = () => showMenu(false);
+  startBtn.onclick = () => {
+    selectMap(chosen);
+    void start();
+  };
+  actions.append(back, startBtn);
+
+  items.append(header, grid, actions);
+  updateSelection(chosen);
+}
+async function restartMap(full: boolean) {
+  if (busy || !selectedMap || !game) return;
+  busy = true; playing = false; cancelAnimationFrame(animation); clearInput(); audio?.stop();
+  menu.inert = true; load.hidden = false; load.classList.remove("fade-out");
+  try {
+    const target = selectedMap.spawn;
+    await game.prepareTeleport(new T.Vector3(target.x,0,target.z));
+    d.safe = { x:target.x,z:target.z,yaw:target.yaw }; d.reset(full);
+    d.parking = true; trials.reset(); game.restart(); map.relocate(full);
+    for (let i=0;i<30;i++) d.tick(keys);
+    d.body.setLinvel({x:0,y:0,z:0},true); d.body.setAngvel({x:0,y:0,z:0},true);
+    d.prev.copy(d.position); d.oldQ.copy(d.rotation);
+    game.state.snap = true; game.render(0,1); acc = 0; outsideRoute = 0;
+    paused = true; busy = false; menu.inert = false; await start();
+    notify(full ? "Map restarted · parking brake on" : "Returned to map start · parking brake on");
+  } catch (error) {
+    busy = false; menu.inert = false; load.hidden = true; showMenu(true);
+    notify(error instanceof Error ? error.message : "Could not restart map");
+  }
 }
 const frame = () => new Promise(requestAnimationFrame);
 let shownProgress = 1;
@@ -589,74 +806,106 @@ async function start() {
       await stage(6);
 
       await R.init();
+      run = new AbortController();
+      if (!renderer) {
       const canvas = document.createElement("canvas");
       if (!canvas.getContext("webgl2", { antialias: true }))
         throw Error("WebGL 2 is required. Enable hardware acceleration.");
       renderer = new T.WebGLRenderer({ canvas, antialias: true });
       document.body.prepend(canvas);
       input(canvas);
+      }
       await stage(14);
+      sharedAssets ??= (async () => {
 
       const loader = new T.TextureLoader();
       const gltfLoader = new GLTFLoader();
       const rgbeLoader = new RGBELoader();
       let doneAssets = 0;
-      const totalAssets = 7;
+      const totalAssets = 8;
       const track = <V>(p: Promise<V>) =>
         p.then((v) => {
           doneAssets++;
           setProgress(14 + Math.round((doneAssets / totalAssets) * 28));
           return v;
         });
-      const [earth, plants, vehicleModel, hdrEnv] = await Promise.all([
+      const [earth, treeModel, grassModel, vehicleModel, hdrEnv] = await Promise.all([
         track(loader.loadAsync("./assets/earth.png")),
-        track(loader.loadAsync("./assets/plants.png")),
+        track(gltfLoader.loadAsync("./models/tree/forest.glb")),
+        track(gltfLoader.loadAsync("./models/grass/cover.glb")),
         track(gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb")),
         track(rgbeLoader.loadAsync("./assets/env/sky_1k.hdr").catch(() => undefined)),
-        track(loadSurfaceMaps()),
         track(loadMudMaps()),
-        track(loadRockMaps()),
+        track(loadEnvPbrMaps()),
+        track(loadWasmCore()),
       ]);
+      const vegetation = vegetationAssets(treeModel, grassModel);
+      const resources = new Set<{dispose():void}>([earth, ...Object.values(mudMaps), ...Object.values(envPbrMaps), ...vegetation.trees.flat(), ...vegetation.cover, vegetation.treeMaterial, vegetation.grassMaterial]);
+      for(const mat of [vegetation.treeMaterial,vegetation.grassMaterial]) if(mat.map) resources.add(mat.map);
+      vehicleModel.scene.traverse(o => { if(o instanceof T.Mesh) { resources.add(o.geometry); for(const mat of Array.isArray(o.material)?o.material:[o.material]) { resources.add(mat); for(const v of Object.values(mat)) if(v instanceof T.Texture) resources.add(v); } } });
+      if(hdrEnv) resources.add(hdrEnv);
+      return {earth,vegetation,vehicle:vehicleModel.scene,hdr:hdrEnv,resources};
+      })();
+      const shared = await sharedAssets;
       await document.fonts.ready;
       await stage(46);
 
       d = new Drive();
+      el("where").lastElementChild!.textContent = selectedMap!.name;
       await stage(58);
 
+      // Dynamically import the panoramic valley module only for Highland Ascent.
+      const panoramaMod =
+        selectedMap?.id === "highland" ? await import("./world/panorama") : undefined;
       game = view(
         renderer,
         d,
-        earth,
-        plants,
-        signal,
-        vehicleModel.scene,
-        hdrEnv,
+        shared.earth,
+        shared.vegetation,
+        run.signal,
+        shared.vehicle,
+        shared.hdr,
         syncCursor,
+        shared.resources,
+        panoramaMod?.buildPanorama,
       );
       await stage(70);
 
       const devTeleport = import.meta.env.DEV
         ? await import("./dev/god-mode")
         : undefined;
-      map = navigation(hud, game.base, d, toggleMap, signal, notify,
+      map = navigation(hud, game.base, d, toggleMap, run.signal, notify,
         import.meta.env.DEV ? async (point) => {
           if (teleporting) return;
           teleporting = true;
+          const overlay = createStatusOverlay(
+            "Preparing teleport...",
+            "Loading terrain and collision data",
+          );
           try {
+            overlay.progress(0.2);
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
             await devTeleport!.teleport(d, point.x, point.z, async target => {
+              overlay.progress(0.5);
               await game.prepareTeleport!(target);
               if (signal.aborted) throw Error("Teleport cancelled");
             });
+            overlay.progress(0.85);
             clearInput();
             acc = 0;
             map.relocate(false);
             game.restart();
             Object.assign(game.state, { snap: true, pitch: 0.234, orbit: 0 });
             game.render(0, 1);
-            teleporting = false;
-            toggleMap();
+            overlay.progress(1);
+            toggleMap(true);
             notify("God Mode: vehicle teleported");
-          } finally { teleporting = false; }
+          } catch (error) {
+            notify(error instanceof Error ? error.message : "Teleport failed");
+          } finally {
+            overlay.remove();
+            teleporting = false;
+          }
         } : undefined,
       );
       // Apply graphics preset, weather, and exact time-of-day BEFORE warm-up so shaders & sky match frame 1.
@@ -677,7 +926,7 @@ async function start() {
       d.prev.copy(d.position);
       d.oldQ.copy(d.rotation);
 
-      // Pre-compile both cockpit and exterior camera paths, shadows, water reflections, and post-processing.
+      // Pre-compile both cockpit and exterior camera paths and shadows.
       game.state.mode = 1;
       game.state.snap = true;
       game.render(0.016, 1);
@@ -693,11 +942,12 @@ async function start() {
         await frame();
       }
       if (
-        !hasPrefs &&
+        prefs.quality === 0 &&
         (renderer.capabilities.maxTextureSize < 8192 ||
           performance.now() - begin > 130)
       ) {
         autoQuality = 0;
+        adaptiveQuality.reset(0);
         game.quality(0);
         game.state.snap = true;
         game.render(0.016, 1);
@@ -723,7 +973,7 @@ async function start() {
     syncCursor();
     renderer.domElement.focus({ preventScroll: true });
     last = performance.now();
-    frames = elapsed = acc = 0;
+    frames = fpsStart = acc = 0;
     animation = requestAnimationFrame(loop);
     if (!load.hidden) {
       load.classList.add("fade-out");
@@ -746,66 +996,30 @@ let animation = 0,
   last = 0,
   acc = 0,
   frames = 0,
-  elapsed = 0,
-  cpuSum = 0,
-  gpuSum = 0,
-  gpuFrames = 0,
-  gpuExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined = undefined,
-  gpuPending: WebGLQuery[] = [],
-  gpuActive = false;
-function pollGpuTimer(gl: WebGL2RenderingContext) {
-  if (gpuExt === undefined) {
-    gpuExt = gl.getExtension("EXT_disjoint_timer_query_webgl2") as typeof gpuExt;
-  }
-  if (!gpuExt) return false;
-  while (gpuPending.length) {
-    const q = gpuPending[0];
-    if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
-    const disjoint = gl.getParameter(gpuExt.GPU_DISJOINT_EXT);
-    const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
-    gl.deleteQuery(q);
-    gpuPending.shift();
-    if (!disjoint && Number.isFinite(ns) && ns > 0) {
-      gpuSum += ns * 1e-6;
-      gpuFrames++;
-    }
-  }
-  return true;
-}
-function clearGpuQueries() {
-  const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
-  if (gl && gpuPending.length) {
-    for (const q of gpuPending) gl.deleteQuery(q);
-    gpuPending = [];
-  }
-  gpuActive = false;
-  cpuSum = gpuSum = gpuFrames = 0;
-}
+  fpsStart = 0;
 function loop(now: number) {
   if (!playing) return;
-  const monitor = debug || prefs.fps;
-  const cpuStart = debug ? performance.now() : 0;
+  if (applyingSettings) {
+    last = now;
+    animation = requestAnimationFrame(loop);
+    return;
+  }
   const raw = Math.max(0, (now - last) * 0.001),
     delta = Math.min(raw, 0.15);
   last = now;
   syncWeather(delta);
   syncDay(delta);
-  if (prefs.quality === 0 && raw < 0.25) {
-    autoBudgetTime += raw;
-    autoBudgetFrames++;
-    autoCooldown = Math.max(0, autoCooldown - raw);
-    if (autoBudgetTime >= 4.0 && autoCooldown <= 0) {
-      const avgFps = autoBudgetFrames / autoBudgetTime;
-      if (avgFps < 38 && autoQuality > 0) {
-        autoQuality--;
-        game.quality(autoQuality);
-        autoCooldown = 16;
-      } else if (avgFps > 57 && autoQuality < 2) {
-        autoQuality++;
-        game.quality(autoQuality);
-        autoCooldown = 24;
-      }
-      autoBudgetTime = autoBudgetFrames = 0;
+  if (prefs.quality === 0 && !document.hidden) {
+    const next = adaptiveQuality.sample(raw);
+    if (next !== null) {
+      autoQuality = next;
+      applyingSettings = true;
+      void game.applyQuality(next).catch(() => {
+        autoQuality = game.state.quality;
+        adaptiveQuality.reset(autoQuality);
+      }).finally(() => { applyingSettings = false; last = performance.now(); acc = 0; });
+      animation = requestAnimationFrame(loop);
+      return;
     }
   }
   game.frameBudget(raw);
@@ -815,21 +1029,7 @@ function loop(now: number) {
     d.tick(keys);
     acc -= dt;
   }
-  const gl = debug ? (renderer.getContext() as WebGL2RenderingContext) : undefined;
-  let frameQuery: WebGLQuery | null = null;
-  if (gl && pollGpuTimer(gl) && gpuExt && !gpuActive && gpuPending.length < 4) {
-    frameQuery = gl.createQuery();
-    if (frameQuery) {
-      gl.beginQuery(gpuExt.TIME_ELAPSED_EXT, frameQuery);
-      gpuActive = true;
-    }
-  }
   game.render(delta, acc / dt);
-  if (gl && gpuExt && frameQuery && gpuActive) {
-    gl.endQuery(gpuExt.TIME_ELAPSED_EXT);
-    gpuPending.push(frameQuery);
-    gpuActive = false;
-  }
   audio?.mix(
     d,
     prefs.engine * 0.01,
@@ -841,42 +1041,25 @@ function loop(now: number) {
   shifter.update();
   map.tick(now);
   trials.tick(d, delta);
-  if (!monitor) {
-    if (!stats.hidden) stats.hidden = true;
-    frames = elapsed = 0;
-    animation = requestAnimationFrame(loop);
-    return;
+  if (selectedMap) {
+    outsideRoute = accessible(d.position.x,d.position.z,28) ? 0 : outsideRoute+delta;
+    if(outsideRoute>2) { void restartMap(false); return; }
   }
-  stats.hidden = false;
-  stats.classList.toggle("compact", !debug);
-  frames++;
-  elapsed += raw;
-  if (debug) cpuSum += performance.now() - cpuStart;
-  if (elapsed > 0.48) {
-    const fps = Math.round(frames / elapsed);
-    if (!debug) {
-      stats.textContent = `${fps} FPS`;
-    } else {
-      const frameMs = (elapsed * 1000) / frames;
-      const cpuMs = cpuSum / frames;
-      const draws = renderer.info.render.calls;
-      const lines = [
-        `FPS      ${fps}`,
-        `Frame    ${frameMs.toFixed(1)} ms`,
-        `CPU      ${cpuMs.toFixed(1)} ms`,
-      ];
-      if (gpuFrames > 0)
-        lines.push(`GPU      ${(gpuSum / gpuFrames).toFixed(1)} ms`);
-      lines.push(`Draws    ${draws}`);
-      const mem = (
-        performance as Performance & { memory?: { usedJSHeapSize: number } }
-      ).memory;
-      if (mem?.usedJSHeapSize)
-        lines.push(`Memory   ${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB`);
-      stats.textContent = lines.join("\n");
+  if (stats.hidden === prefs.fps) stats.hidden = !prefs.fps;
+  if (prefs.fps) {
+    // Count completed game renders against wall time, independently of the
+    // simulation clock (which can reset while quality changes skip frames).
+    const renderedAt = performance.now();
+    if (fpsStart === 0) fpsStart = renderedAt;
+    else frames++;
+    const elapsed = renderedAt - fpsStart;
+    if (elapsed >= 500) {
+      const text = Math.round(frames * 1000 / elapsed) + " FPS";
+      if (stats.textContent !== text) stats.textContent = text;
+      frames = 0;
+      fpsStart = renderedAt;
     }
-    frames = elapsed = cpuSum = gpuSum = gpuFrames = 0;
-  }
+  } else frames = fpsStart = 0;
   animation = requestAnimationFrame(loop);
 }
 function activate(k: string) {
@@ -930,13 +1113,6 @@ function activate(k: string) {
         audio.setHorn(true, prefs.engine * 0.01, !!game.state.mode);
       Object.assign(game.state, { snap: true, orbit: 0, pitch: 0.234 });
       notify(["Chase camera", "Cockpit camera"][game.state.mode]);
-      break;
-    case bind.debug:
-      debug = !debug;
-      elapsed = 0;
-      frames = 0;
-      clearGpuQueries();
-      stats.hidden = !debug && !prefs.fps;
       break;
   }
 }
@@ -1005,11 +1181,13 @@ window.addEventListener(
     endDrag();
     cancelAnimationFrame(animation);
     clearTimeout(timeout);
+    run.abort();
     lifetime.abort();
     game?.dispose();
     renderer?.dispose();
     d?.world.free();
     audio?.ctx.close();
+    void sharedAssets?.then(s => { s.vegetation.dispose(); for(const resource of s.resources) resource.dispose(); });
   },
   { signal },
 );

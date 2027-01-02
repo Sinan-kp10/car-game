@@ -1,6 +1,8 @@
+const sharedTextureImages = new WeakMap<T.Texture, HTMLImageElement>();
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { extractSteering } from "./model-geometry.ts";
+import { createCluster } from "./cluster.ts";
 import type { Drive } from "./drive";
 
 export function batch(group: T.Group) {
@@ -50,7 +52,10 @@ export function suv(model?: T.Object3D) {
   const tyreMats: { mat: T.MeshStandardMaterial; base: T.Color }[] = [];
   const bodyWet = { value: 0 }, bodyDirt = { value: 0 };
   const mudColor = new T.Color(0x4a2f1a);
+  let cluster: ReturnType<typeof createCluster> | undefined;
   if (model) {
+    cluster = createCluster(transform);
+    car.add(cluster.root);
     model.updateMatrixWorld(true);
     const originals: T.Mesh[] = [];
     model.traverse((o) => {
@@ -59,7 +64,7 @@ export function suv(model?: T.Object3D) {
     const finishes = new Map<T.MeshStandardMaterial, T.MeshStandardMaterial>();
     for (const source of originals) {
       const base = source.material as T.MeshStandardMaterial;
-      let material = finishes.get(base) ?? base;
+      let material = finishes.get(base) ?? base.clone();
       if (!finishes.has(base)) {
       if (material.name.startsWith("bodypaint")) {
         const paint = new T.MeshPhysicalMaterial();
@@ -196,7 +201,7 @@ export function suv(model?: T.Object3D) {
         }
       }
     }
-    for (const source of originals) source.geometry.dispose();
+
     wheels.forEach(({ steer, center }) => {
       steer.position.copy(center);
       steer.traverse((o) => {
@@ -225,10 +230,12 @@ export function suv(model?: T.Object3D) {
     if (m.transparent) m.depthWrite = false;
   }
   const textureSources = new Map<T.Texture, HTMLImageElement>();
+  const resizedCache = new Map<T.Texture, Map<number, HTMLCanvasElement>>();
   for (const mesh of meshes)
     for (const value of Object.values(mesh.material))
       if (value instanceof T.Texture && value.image)
-        textureSources.set(value, value.image);
+        { const image = sharedTextureImages.get(value) ?? value.image;
+          sharedTextureImages.set(value,image); textureSources.set(value,image); }
   let lastQuality = -1;
   return {
     car,
@@ -239,35 +246,52 @@ export function suv(model?: T.Object3D) {
         d.wheels[i].z = w.center.z;
       });
     },
-    finish(q: number) {
-      if (q !== lastQuality) {
-        lastQuality = q;
-        const limit = [512, 1024, 2048][q];
+    finish(q: number, maxAniso = 16) {
+      const qi = Math.max(0, Math.min(2, q));
+      if (qi !== lastQuality) {
+        lastQuality = qi;
+        const limit = [1024, 1024, 2048][qi];
+        const aniso = Math.min(maxAniso, [2, 4, 8][qi]);
         for (const [texture, image] of textureSources) {
-          const ratio = Math.min(
-            1,
-            limit / Math.max(image.width, image.height),
-          );
-          texture.dispose();
+          const maxDim = Math.max(image.width, image.height);
+          const ratio = Math.min(1, limit / maxDim);
+          let nextImage: HTMLImageElement | HTMLCanvasElement = image;
           if (ratio < 1) {
-            const canvas = document.createElement("canvas");
-            canvas.width = Math.max(1, Math.round(image.width * ratio));
-            canvas.height = Math.max(1, Math.round(image.height * ratio));
-            canvas
-              .getContext("2d")!
-              .drawImage(image, 0, 0, canvas.width, canvas.height);
-            texture.image = canvas;
-          } else texture.image = image;
-          texture.anisotropy = [1, 4, 8][q];
-          texture.needsUpdate = true;
+            let cache = resizedCache.get(texture);
+            if (!cache) {
+              cache = new Map();
+              resizedCache.set(texture, cache);
+            }
+            let cached = cache.get(limit);
+            if (!cached) {
+              cached = document.createElement("canvas");
+              cached.width = Math.max(1, Math.round(image.width * ratio));
+              cached.height = Math.max(1, Math.round(image.height * ratio));
+              cached
+                .getContext("2d")!
+                .drawImage(image, 0, 0, cached.width, cached.height);
+              cache.set(limit, cached);
+            }
+            nextImage = cached;
+          }
+          if (texture.image !== nextImage) {
+            texture.dispose();
+            texture.image = nextImage;
+            texture.needsUpdate = true;
+          }
+          if (texture.anisotropy !== aniso) {
+            texture.anisotropy = aniso;
+            texture.needsUpdate = true;
+          }
         }
       }
       for (const m of meshes)
-        m.castShadow = q > 0 && !(m.material as T.Material).transparent;
+        m.castShadow = !(m.material as T.Material).transparent;
     },
-    update(d: Drive, t: number) {
+    update(d: Drive, t: number, night = 0) {
       car.position.lerpVectors(d.prev, d.position, t);
       car.quaternion.slerpQuaternions(d.oldQ, d.rotation, t);
+      cluster?.update(d, night);
       wheels.forEach((w, i) => {
         w.steer.position.y = -T.MathUtils.lerp(
           d.wheels[i].previousTravel,

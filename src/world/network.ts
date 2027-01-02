@@ -1,3 +1,4 @@
+import { registerRoutes, routeEnabled } from "./expeditions.ts";
 import { MathUtils, Vector3, CatmullRomCurve3 } from "three";
 const { sin, cos, abs } = Math,
   { smoothstep: smooth, clamp } = MathUtils;
@@ -401,6 +402,13 @@ trail(
   [highlandSummit.x, highlandSummit.z, highlandSummit.y],
 );
 export const highlandTrail = trails.find((t) => t.name === "Highland Pass")!;
+// Two surveyed alternatives reconnect to exact switchback samples.
+for (const [name, a, b, outward] of [["Highland Ridge Bypass", 184, 232, -48], ["Highland Fern Traverse", 496, 544, 48]] as const) {
+  const p = highlandPoints[a], q = highlandPoints[b];
+  trail(name, "rock", 4.2, 2, [p.x,p.z,p.y],
+    [(p.x+q.x)*.5+outward, (p.z+q.z)*.5, (p.y+q.y)*.5], [q.x,q.z,q.y]);
+}
+registerRoutes(trails);
 // Index only additional trails for terrain queries. The original road functions remain analytic.
 type Segment = {
   road: Trail;
@@ -447,6 +455,7 @@ export function nearest(x: number, z: number, includeHighland = true) {
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
+    if (!routeEnabled(s.road.id)) continue;
     if (!includeHighland && s.road.name.startsWith("Highland")) continue;
     const u = x - s.a.x,
       v = z - s.a.z,

@@ -1,3 +1,4 @@
+import { accessible } from "../world/expeditions.ts";
 import R from "@dimforge/rapier3d-compat";
 import { Quaternion, Vector3 } from "three";
 import { ground, bridge, mountainNorth } from "../world/map.ts";
@@ -11,6 +12,7 @@ export async function teleport(
   prepare: (point: Vector3) => Promise<void>,
 ) {
   const inside = (x: number, z: number) =>
+    accessible(x,z) &&
     Number.isFinite(x) &&
     Number.isFinite(z) &&
     Math.abs(x) <= 418 &&

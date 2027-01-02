@@ -1,3 +1,4 @@
+import { inMap, routeEnabled, boundaryHeight } from "./expeditions.ts";
 import { valleyHeight, paved, concreteBend } from "./valley.ts";
 import {
   WATER_Y,
@@ -29,7 +30,7 @@ export const size = 896,
 export const mountainRows = 600;
 export const mountainNorth = -size / 2 - mountainRows * step;
 function legacy(x: number, z: number) {
-  const d = roads(z).map((v) => abs(x - v)),
+  const d = roads(z).map((v, i) => routeEnabled(i) ? abs(x - v) : 1e5),
     r = d.indexOf(min(...d)),
     dist = Math.hypot(d[r], max(0, abs(z) - 346));
   return { r, dist, width: [3.9, 3.2, 2.7][r] };
@@ -406,7 +407,22 @@ export function ground(x: number, z: number, near = nearest(x, z)) {
     const basin = py - depth + (depth + .12) * Math.min(radius * radius, 1.25);
     base += (basin - base) * (1 - smooth(radius, 1.45, 2.1));
   }
-  return hit ? base - hit.depth : base;
+  return (hit ? base - hit.depth : base) + boundaryHeight(x, z);
+}
+let cachedMain: Float32Array | null = null;
+let cachedMtn: Float32Array | null = null;
+export function attachHeightfields(main: Float32Array, mtn: Float32Array) {
+  cachedMain = main;
+  cachedMtn = mtn;
+}
+function sampleCachedGrid(ix: number, iz: number) {
+  if (cachedMain && ix >= 0 && ix <= n && iz >= 0 && iz <= n) {
+    return cachedMain[ix * (n + 1) + iz];
+  }
+  if (cachedMtn && ix >= 0 && ix <= n && iz < 0 && iz >= -mountainRows) {
+    return cachedMtn[ix * (mountainRows + 1) + iz + mountainRows];
+  }
+  return ground(ix * step - size / 2, iz * step - size / 2);
 }
 // Height on the same triangular grid used by terrain rendering and Rapier.
 // Shorelines must intersect these triangles, not the unsampled analytic surface.
@@ -414,9 +430,11 @@ export function terrainHeight(x: number, z: number) {
   const ix = Math.floor((x + size / 2) / step), iz = Math.floor((z + size / 2) / step);
   const x0 = ix * step - size / 2, z0 = iz * step - size / 2;
   const fx = (x - x0) / step, fz = (z - z0) / step;
-  const a = ground(x0, z0), b = ground(x0 + step, z0), c = ground(x0, z0 + step);
+  const a = sampleCachedGrid(ix, iz),
+    b = sampleCachedGrid(ix + 1, iz),
+    c = sampleCachedGrid(ix, iz + 1);
   if (fx + fz <= 1) return a + (b - a) * fx + (c - a) * fz;
-  const d = ground(x0 + step, z0 + step);
+  const d = sampleCachedGrid(ix + 1, iz + 1);
   return d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
 }
 export const bridge = (x: number, z: number) =>
@@ -538,7 +556,8 @@ export function elevations() {
   const h = new Float32Array((n + 1) ** 2);
   for (let i = 0; i <= n; i++)
     for (let j = 0; j <= n; j++)
-      h[i * (n + 1) + j] = ground(i * step - size / 2, j * step - size / 2);
+      h[i * (n + 1) + j] = inMap(i * step - size / 2, j * step - size / 2, 168)
+        ? ground(i * step - size / 2, j * step - size / 2) : 0;
   return h;
 }
 
@@ -546,10 +565,10 @@ export function mountainElevations() {
   const h = new Float32Array((n + 1) * (mountainRows + 1));
   for (let i = 0; i <= n; i++)
     for (let j = 0; j <= mountainRows; j++)
-      h[i * (mountainRows + 1) + j] = ground(
+      h[i * (mountainRows + 1) + j] = inMap(i * step - size / 2, mountainNorth + j * step, 168) ? ground(
         i * step - size / 2,
         mountainNorth + j * step,
-      );
+      ) : 0;
   return h;
 }
 

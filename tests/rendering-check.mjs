@@ -48,9 +48,9 @@ try {
    },q));
  }
  console.log(JSON.stringify(results,null,2));
- const reflection=await page.evaluate(()=>{const u=window.waterUniforms;return u&&{active:u.waterReflectionStrength.value,resolution:u.waterReflection.value?.image.width};});
- assert.equal(reflection?.active,1,'visible ford uses an actual scene reflection');
- assert.equal(reflection?.resolution,512,'High reflection target');
+ const water=await page.evaluate(()=>{const u=window.waterUniforms;return u&&{time:u.waterTime.value,auxiliaryReflection:!!u.waterReflection};});
+ assert(Number.isFinite(water?.time),'water animation remains active');
+ assert.equal(water?.auxiliaryReflection,false,'restored single-pass rendering has no planar capture target');
  if(process.env.VISUAL_CHECK_PATH) {
    await page.evaluate(()=>{const d=window.testDrive;d.safe={x:110,z:14,yaw:0};d.reset();d.parking=true;});
    await page.waitForTimeout(3500);

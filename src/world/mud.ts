@@ -1,3 +1,4 @@
+import { inMap } from "./expeditions.ts";
 import { surfaceNoise, materialDetail } from "../rendering/surfaces.ts";
 import * as T from "three";
 import type { Drive } from "../vehicle/drive";
@@ -55,6 +56,7 @@ export function mudSystem(scene: T.Scene) {
   const hasPrev = [false, false, false, false];
 
   for (const def of mudBeds) {
+    if (!inMap(def.x,def.z)) continue;
     const nx = Math.max(16, Math.round(def.w / CELL) + 1);
     const nz = Math.max(24, Math.round(def.l / CELL) + 1);
     const data = new Uint8Array(nx * nz);
@@ -439,7 +441,7 @@ export function mudSystem(scene: T.Scene) {
         b.mat.dispose();
         b.tex.dispose();
       }
-      for (const t of Object.values(mudMaps)) t.dispose();
+
     },
   };
 }

@@ -43,7 +43,8 @@ export function tireParticles(scene:T.Scene,map:T.Texture) {
   const heading=new T.Vector3();
   return {
     update(dt:number,d:Drive,q:number,night:number,camera:T.Camera){
-      const budget=[24,64,128][q];geometry.instanceCount=budget;
+      const qi=Math.max(0,Math.min(2,q));
+      const budget=[28,64,128][qi];geometry.instanceCount=budget;
       heading.set(0,0,-1).applyQuaternion(d.rotation);
       for(let i=0;i<4;i++){
         const w=d.wheels[i];if(!w.contact || w.point.distanceToSquared(camera.position)>45*45){credit[i]=0;continue;}
@@ -53,11 +54,11 @@ export function tireParticles(scene:T.Scene,map:T.Texture) {
         if(!water&&!soft)continue;
         const speed=Math.abs(w.spin-w.previousSpin)*.483*120+Math.abs(d.speed);
         const intensity=Math.min(2,speed/12+w.slip*1.5);
-        const rate=(water?10:mud?8:6)*[.35,.65,1][q]*intensity*(water||mud?1:1-d.wet*.9);
+        const rate=(water?10:mud?8:6)*[.42,.68,1][qi]*intensity*(water||mud?1:1-d.wet*.9);
         credit[i]=Math.min(4,credit[i]+dt*rate);
         while(credit[i]>=1){credit[i]--;emit(w.point.x,water?Math.max(w.point.y,poolAt(w.point.x,w.point.z)?.[2]??waterLevelAt(w.point.x,w.point.z)):w.point.y,w.point.z,mud?2:water?1:0,speed,heading,budget);}
       }
-      rainCredit=Math.min(3,rainCredit+dt*d.raining*[0,6,12][q]);
+      rainCredit=Math.min(3,rainCredit+dt*d.raining*[0,6,12][qi]);
       while(rainCredit>=1){rainCredit--;const x=d.position.x+(Math.random()-.5)*22,z=d.position.z+(Math.random()-.5)*22;
         const y=Math.max(ground(x,z),poolAt(x,z)?.[2]??-Infinity);emit(x,y,z,1,0,heading,budget);}
       let active=0;

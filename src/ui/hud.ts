@@ -74,6 +74,12 @@ export function createHud(
 
   root.innerHTML = `
     <div class="instruments">
+      <div class="cockpit-strip" aria-label="Cockpit indicators">
+        <b id="cockpit-gear" class="cockpit-gear">1</b>
+        <span class="cockpit-chip">${hint(k.manual)}<b id="cockpit-mode">AUTO</b></span>
+        <span class="cockpit-chip">${hint(k.drive)}<b id="cockpit-drive">4H</b></span>
+      </div>
+
       <div class="dash-top">
         <div class="rpm-scale">${tachNums}</div>
         <div class="tach-bar" id="tach-bar">${tachSegs}</div>
@@ -173,12 +179,16 @@ export function createHud(
     tyres = root.querySelectorAll(".drive-svg .tyre"),
     lights = get("lights"),
     parking = get("parking"),
-    slip = get("slip");
+    slip = get("slip"),
+    cockpitGear = get("cockpit-gear"),
+    cockpitMode = get("cockpit-mode"),
+    cockpitDrive = get("cockpit-drive");
 
   let lastKmh = -1,
     lastRpm = -1,
     lastTachSegs = -1,
     lastSlipSegs = -1,
+    lastGear = -99,
     flags = -1,
     slidingMask = -1;
 
@@ -227,6 +237,18 @@ export function createHud(
       frontAxle.classList.toggle("off", !d.four);
       lights.classList.toggle("active", d.lights);
       parking.classList.toggle("active", d.parking);
+      cockpitMode.textContent = d.manual ? "MAN" : "AUTO";
+      cockpitMode.classList.toggle("manual", d.manual);
+      cockpitDrive.textContent = d.four ? (d.low ? "4L" : "4H") : "2H";
+      cockpitDrive.classList.toggle("four", d.four);
+      cockpitDrive.classList.toggle("low", d.low);
+    }
+
+    if (d.gear !== lastGear) {
+      lastGear = d.gear;
+      cockpitGear.textContent = d.gear < 0 ? "R" : d.gear === 0 ? "N" : String(d.gear);
+      cockpitGear.classList.toggle("rev", d.gear < 0);
+      cockpitGear.classList.toggle("neutral", d.gear === 0);
     }
 
     let maxSlip = 0,

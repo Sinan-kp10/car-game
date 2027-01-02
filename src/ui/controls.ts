@@ -54,7 +54,6 @@ const groups: [string, Icon, [string, Action[] | string][]][] = [
       ["Map", ["map"]],
       ["Controls panel", ["panel"]],
       ["Pause / resume", ["pause"]],
-      ["Performance", ["debug"]],
     ],
   ],
 ];

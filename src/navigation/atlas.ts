@@ -1,3 +1,4 @@
+import { inMap, routeEnabled, selectedMap } from "../world/expeditions.ts";
 import { trails, bridges, trailBridges } from "../world/network.ts";
 import {
   size as forestSize,
@@ -17,7 +18,6 @@ import {
   driveableLakes,
   driveableLakeNorm,
 } from "../world/water-network";
-import type { Matrix4 } from "three";
 export const size = 2688;
 const n = 1024;
 export type Point = { x: number; z: number };
@@ -55,7 +55,7 @@ export function relief(heights: Float32Array) {
     for (let i = 0; i < n; i++) {
       const x = (i / n - 0.5) * size,
         z = (j / n - 0.5) * size;
-      sampled[j * n + i] =
+      sampled[j * n + i] = !inMap(x,z,72) ? 0 :
         Math.abs(x) <= forestSize / 2 && Math.abs(z) <= forestSize / 2
           ? heights[
               Math.round((x + forestSize / 2) / step) * (forestN + 1) +
@@ -92,26 +92,6 @@ export function relief(heights: Float32Array) {
   small.getContext("2d")!.putImageData(data, 0, 0);
   c.drawImage(small, 0, 0, res, res);
   c.setTransform(res / size, 0, 0, res / size, res / 2, res / 2);
-  function terrain(lists: Matrix4[][]) {
-    for (const kind of [0, 1, 4]) {
-      const rocks = kind === 4;
-      for (let i = 0; i < lists[kind].length; i += rocks ? 1 : 3) {
-        const m = lists[kind][i].elements,
-          r = m[5] * (rocks ? 1.16 : 0.41);
-        if (r < 1) continue;
-        c.fillStyle = rocks ? "#d6bea759" : "#0d302139";
-        c.beginPath();
-        c.arc(m[12], m[14], r, 0, 2 * Math.PI);
-        c.fill();
-        if (!rocks) {
-          c.fillStyle = "#8bad5a19";
-          c.beginPath();
-          c.arc(m[12] - 1, m[14] - 1, r * 0.79, 0, Math.PI * 2);
-          c.fill();
-        }
-      }
-    }
-  }
   function finish() {
     c.lineJoin = c.lineCap = "round";
     const line = (color: string, w: number) => {
@@ -133,6 +113,7 @@ export function relief(heights: Float32Array) {
     c.fillStyle = "#626059";
     c.fillRect(156, 204, 80, 94);
     for (const trail of trails) {
+      if(!routeEnabled(trail.id)) continue;
       c.beginPath();
       for (const p of trail.points) c.lineTo(p.x, p.z);
       const w = trail.width * 2;
@@ -251,46 +232,34 @@ export function relief(heights: Float32Array) {
     const m = chart.getContext("2d")!;
     m.drawImage(base, 0, 0);
     m.setTransform(res / size, 0, 0, res / size, res / 2, res / 2);
-    m.font = '700 10px "Barlow Condensed", sans-serif';
-    m.textAlign = "center";
     for (const z of mudZones) {
+      if(!inMap(z.x,z.z)) continue;
       m.fillStyle = "rgba(96, 62, 34, 0.6)";
       m.beginPath();
       m.ellipse(z.x, z.z, z.rx, z.rz, 0, 0, Math.PI * 2);
       m.fill();
-      m.fillStyle = "#efe3c8";
-      m.fillText(z.name.toUpperCase(), z.x, z.z + 3);
     }
     for (const z of rockZones) {
+      if(!inMap(z.x,z.z)) continue;
       m.fillStyle = "rgba(130, 128, 120, 0.42)";
       m.beginPath();
       m.ellipse(z.x, z.z, z.rx, z.rz, 0, 0, Math.PI * 2);
       m.fill();
-      m.fillStyle = "#e6e2d8";
-      m.fillText(z.name.toUpperCase(), z.x, z.z + 3);
-    }
-    for (const [wx, wz, label] of [
-      [-105, 0, "RIVER CROSSING"],
-      [266, 260, "WATER TEST"],
-      [152, 72, "MIRROR LAKE"],
-      [-136, -64, "PINE CREEK"],
-      [134, -58, "ALDER RIVER"],
-      [-42, -155, "FERNWOOD POND"],
-      [46, 141, "WILLOW LAKE"],
-      [-104, 78, "CEDAR FORK"],
-      [122, 112, "MOSS CREEK"],
-      [54, -68, "FERN BROOK"],
-    ] as const) {
-      m.fillStyle = "#76c9d8";
-      m.fillText(label, wx, wz - 6);
     }
     m.lineCap = m.lineJoin = "round";
     m.setLineDash([6, 6]);
     m.strokeStyle = "#ece9ccaa";
     m.lineWidth = 1.9;
-    m.strokeRect(-422, -1262, 844, 1684);
+    const bounds=selectedMap?.bounds ?? [-422,422,-1262,422];
+    m.strokeRect(bounds[0],bounds[2],bounds[1]-bounds[0],bounds[3]-bounds[2]);
+    // Keep other maps off the chart while retaining the existing projection.
+    m.fillStyle="#233126";
+    m.fillRect(-half,-half,bounds[0]+half,size);
+    m.fillRect(bounds[1],-half,half-bounds[1],size);
+    m.fillRect(bounds[0],-half,bounds[1]-bounds[0],bounds[2]+half);
+    m.fillRect(bounds[0],bounds[3],bounds[1]-bounds[0],half-bounds[3]);
     m.setTransform(1, 0, 0, 1, 0, 0);
     return chart;
   }
-  return { terrain, finish };
+  return { finish };
 }

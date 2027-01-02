@@ -1,15 +1,17 @@
-import { texturedDetail, surfaceNoise } from "../rendering/surfaces";
+import { inMap, selectedMap, accessible, routeMaps } from "./expeditions.ts";
+import { envPbrMaps, materialDetail, surfaceNoise, texturedDetail } from "../rendering/surfaces";
 import { waterSurface, type WaterEnv } from "../rendering/water";
-import type { WorldStream } from "../rendering/streaming";
+import type { StreamView, WorldStream } from "../rendering/streaming";
 import { highlandSummit } from "./network.ts";
 import { structures } from "./structures.ts";
-import { buildPanorama } from "./panorama";
-import { woodland } from "../rendering/woodland";
-import { rockMaps } from "./rocks";
+import type { buildPanorama as BuildPanoramaFn } from "./panorama";
 import { basinGeometry } from "../rendering/water-basin";
 import { driveableLakes, inWaterNetworkCorridor } from "./water-network";
+import { uploadHeightfieldsWasm, buildTerrainChunkWasm } from "../wasm/core";
+import { TerrainWorkerPool } from "../wasm/worker-pool";
 
-import { populate } from "./obstacles.ts";
+import type { VegetationAssets } from "../rendering/vegetation";
+import { populate, grassChunk } from "./obstacles.ts";
 import * as T from "three";
 
 import {
@@ -32,23 +34,30 @@ export function landscape(
   scene: T.Scene,
   d: Drive,
   earth: T.Texture,
-  plants: T.Texture,
-  record: (lists: T.Matrix4[][]) => void,
+  vegetation: VegetationAssets,
   stream: WorldStream,
   rockGeo?: T.BufferGeometry,
   rockMat?: T.Material,
+  buildPanorama?: typeof BuildPanoramaFn,
 ) {
-  earth.colorSpace = plants.colorSpace = T.SRGBColorSpace;
+  earth.colorSpace = T.SRGBColorSpace;
+  const biome = selectedMap?.biome ?? routeMaps[0].biome;
+  vegetation.setBiome(biome.foliageTint);
+  const rDiff = envPbrMaps["rock-Diffuse"];
+  const rNorm = envPbrMaps["rock-nor_gl"];
+  const terrainWet = { value: 0 };
   const terrain = new T.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.89,
+    metalness: 0.0,
+    flatShading: false,
   });
-  const terrainWet = { value: 0 };
   terrain.onBeforeCompile = (s) => {
     s.uniforms.terrainWet = terrainWet;
+    s.uniforms.cliffDetail = materialDetail;
     s.uniforms.atlas = { value: earth };
-    s.uniforms.cliffAlbedo = { value: rockMaps.Diffuse };
-    s.uniforms.cliffNormal = { value: rockMaps.nor_gl };
+    s.uniforms.cliffAlbedo = { value: rDiff ?? earth };
+    s.uniforms.cliffNormal = { value: rNorm ?? earth };
     s.vertexShader =
       "attribute float sand;varying float sandy;attribute float rut; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n" +
       s.vertexShader.replace(
@@ -56,14 +65,15 @@ export function landscape(
         "#include <begin_vertex>\n point=position; track=rut;sandy=sand; vWorldNorm=normalize(mat3(modelMatrix)*objectNormal);",
       );
     s.fragmentShader =
-      surfaceNoise + `uniform sampler2D cliffAlbedo,cliffNormal;
+      surfaceNoise +
+      `uniform sampler2D cliffAlbedo,cliffNormal;
       vec3 cliffSample(vec2 p){
         vec2 warp=vec2(surfaceNoise(p*.13),surfaceNoise(p*.13+27.))*1.7;
         float blend=smoothstep(.2,.8,surfaceNoise(p*.21));
         return mix(texture2D(cliffAlbedo,p+warp).rgb,
           texture2D(cliffAlbedo,mat2(.8,-.6,.6,.8)*p*.73+warp+13.7).rgb,blend);
       }
-      uniform float terrainWet; varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n` +
+      uniform float terrainWet,cliffDetail; varying float sandy; uniform sampler2D atlas; varying float track; varying vec3 point; varying vec3 vWorldNorm;\n` +
       s.fragmentShader
         .replace(
           "#include <color_fragment>",
@@ -90,20 +100,25 @@ export function landscape(
  float mudRough=smoothstep(.25,.85,vColor.y);
  vec3 base=mix(mix(dirt,mud,vColor.y),moss,g);
  float rockAmt=clamp(max(vColor.z,cliffMask),0.,1.);
- diffuseColor.rgb*=mix(base,rock,rockAmt)*(.82+.23*surfaceNoise(p*.21));
+ // Replace diffuseColor directly: vColor carries RGB splat weights, never albedo.
+ diffuseColor.rgb=mix(base,rock,rockAmt)*(.82+.23*surfaceNoise(p*.21));
  diffuseColor.rgb*=mix(1.,.72+.28*sin(p.x*1.9+p.y*2.3),mudRough*.35);
+ diffuseColor.rgb*=1.-terrainWet*.22;
  `,
         )
-        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `#include <roughnessmap_fragment>
           roughnessFactor=mix(mix(.86,.97,g),.62,mudRough)*(1.-terrainWet*.25);
-          roughnessFactor=mix(roughnessFactor,.84-terrainWet*.32,rockAmt);`)
+          roughnessFactor=mix(roughnessFactor,.84-terrainWet*.32,rockAmt);`,
+        )
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
  vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
  float h=diffuseColor.g*.038;
  normal=normalize(normal+(cross(dy,normal)*dFdx(h)+cross(normal,dx)*dFdy(h))/max(.00001,length(cross(dx,dy))));
- if(cliffMask>.1 && detailStrength>.3){
+ if(cliffMask>.1 && cliffDetail>.3){
    vec3 nx=texture2D(cliffNormal,point.zy*.11).xyz*2.-1.;
    vec3 ny=texture2D(cliffNormal,point.xz*.11).xyz*2.-1.;
    vec3 nz=texture2D(cliffNormal,point.xy*.11).xyz*2.-1.;
@@ -115,7 +130,7 @@ export function landscape(
  `,
         );
   };
-  texturedDetail(terrain, "forest_ground_04", 0.65, 3.2);
+  texturedDetail(terrain, "ground", 0.65, 3.2);
   const chunks: T.Mesh[] = [];
   const overview: { id: number; detail?: T.Mesh }[] = [];
   const tileCount = (n / 40) * ((n + mountainRows) / 40);
@@ -158,8 +173,50 @@ export function landscape(
       }
     return new T.Uint16BufferAttribute(a, 1);
   });
+  const chunkSide = B + 1;
+  const chunkVCount = chunkSide * chunkSide;
+  const chunkMats = new Float32Array(chunkVCount * 3);
+  function sampleChunkMaterials(
+    xOff: number,
+    zOff: number,
+    mats: Float32Array,
+    sand: Float32Array,
+    tracks: Float32Array,
+  ) {
+    let o = 0;
+    for (let i = 0; i <= B; i++)
+      for (let j = 0; j <= B; j++) {
+        const m = materials((xOff + i) * step - size / 2, (zOff + j) * step - size / 2);
+        const idx = i * chunkSide + j;
+        sand[idx] = m.sand;
+        tracks[idx] = m.d;
+        mats[o++] = m.grass;
+        mats[o++] = m.mud;
+        mats[o++] = m.stone;
+      }
+  }
+  uploadHeightfieldsWasm(d.heights, d.mountainHeights, n, mountainRows, size, step);
+  const workerPool = new TerrainWorkerPool(
+    d.heights,
+    d.mountainHeights,
+    ids[0].array as Uint16Array,
+    n,
+    mountainRows,
+    size,
+    step,
+  );
+  const terrainJobs: {
+    key: string;
+    cx: number;
+    cz: number;
+    X: number;
+    Z: number;
+    built: boolean;
+    bounds: T.Sphere;
+  }[] = [];
   for (let X = 0; X < n; X += B)
     for (let Z = -mountainRows; Z < n; Z += B) {
+      if (!inMap((X+B/2)*step-size/2,(Z+B/2)*step-size/2,128)) continue;
       const sample = (i: number, j: number) =>
         Z < 0
           ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
@@ -204,70 +261,112 @@ export function landscape(
       };
       coarse.dispose();
       overview.push(distantTile);
-      stream.add(
-        (X + B / 2) * step - size / 2,
-        (Z + B / 2) * step - size / 2,
-        () => {
-          const geo = new T.BufferGeometry(),
-            pos = [],
-            colors = [],
-            sand = [],
-            tracks = [];
-          const height = (i: number, j: number) =>
-            Z < 0
-              ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
-              : d.heights[i * (n + 1) + j];
-          for (let i = 0; i <= B; i++)
-            for (let j = 0; j <= B; j++) {
-              const x = (X + i) * step - size / 2,
-                z = (Z + j) * step - size / 2,
-                h = height(X + i, Z + j);
-              pos.push(x, h, z);
-              const m = materials(x, z),
-                slope =
+      const chunkKey = `${X},${Z}`;
+      const chunkCx = (X + B / 2) * step - size / 2;
+      const chunkCz = (Z + B / 2) * step - size / 2;
+      const bounds = coarse.boundingSphere!.clone();
+      const jobEntry = { key: chunkKey, cx: chunkCx, cz: chunkCz, X, Z, built: false, bounds };
+      terrainJobs.push(jobEntry);
+      stream.add(chunkCx, chunkCz, () => {
+          jobEntry.built = true;
+          const geo = new T.BufferGeometry();
+          const side = B + 1;
+          const vcount = side * side;
+          const prefetched = workerPool.take(chunkKey);
+          let sand: Float32Array;
+          let tracks: Float32Array;
+          let built: ReturnType<typeof buildTerrainChunkWasm> = prefetched;
+          if (prefetched) {
+            sand = prefetched.sand;
+            tracks = prefetched.tracks;
+          } else {
+            sand = new Float32Array(vcount);
+            tracks = new Float32Array(vcount);
+            sampleChunkMaterials(X, Z, chunkMats, sand, tracks);
+            built = buildTerrainChunkWasm(
+              X,
+              Z,
+              Z < 0,
+              B,
+              chunkMats,
+              ids[0].array as Uint16Array,
+            );
+          }
+          if (built) {
+            geo.setAttribute("sand", new T.BufferAttribute(sand, 1));
+            geo.setAttribute("rut", new T.BufferAttribute(tracks, 1));
+            geo.setAttribute("position", new T.BufferAttribute(built.positions, 3));
+            geo.setAttribute("color", new T.BufferAttribute(built.colors, 3));
+            geo.setAttribute("normal", new T.BufferAttribute(built.normals, 3));
+            geo.setIndex(ids[0].clone().setUsage(T.DynamicDrawUsage));
+            geo.boundingSphere = new T.Sphere(
+              new V(built.sphere[0], built.sphere[1], built.sphere[2]),
+              built.sphere[3],
+            );
+          } else {
+            const mats = chunkMats;
+            const pos = new Float32Array(vcount * 3);
+            const colors = new Float32Array(vcount * 3);
+            const height = (i: number, j: number) =>
+              Z < 0
+                ? d.mountainHeights[i * (mountainRows + 1) + j + mountainRows]
+                : d.heights[i * (n + 1) + j];
+            let k = 0;
+            for (let i = 0; i <= B; i++)
+              for (let j = 0; j <= B; j++) {
+                const x = (X + i) * step - size / 2,
+                  z = (Z + j) * step - size / 2,
+                  h = height(X + i, Z + j);
+                const slope =
                   Math.hypot(
                     height(X + i + (X + i < n ? 1 : -1), Z + j) - h,
                     height(X + i, Z + j + (Z + j < (Z < 0 ? 0 : n) ? 1 : -1)) -
                       h,
                   ) / step;
-              sand.push(m.sand);
-              tracks.push(m.d);
-              colors.push(
-                m.grass * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1),
-                m.mud,
-                Math.max(
-                  m.stone,
+                pos[k] = x;
+                pos[k + 1] = h;
+                pos[k + 2] = z;
+                const mg = mats[k], mm = mats[k + 1], ms = mats[k + 2];
+                colors[k] = mg * (Z < 0 ? 1 - smooth(h, 240, 390) * 0.65 : 1);
+                colors[k + 1] = mm;
+                colors[k + 2] = Math.max(
+                  ms,
                   smooth(slope, 0.36, 0.8),
-                  smooth(h, 210, 370) * 0.78 * (Z < 0 ? m.grass : 1),
-                ),
-              );
-            }
-          geo.setAttribute("sand", new T.Float32BufferAttribute(sand, 1));
-          geo.setAttribute("rut", new T.Float32BufferAttribute(tracks, 1));
-          geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-          geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-          geo.setIndex(ids[0]);
-          geo.computeVertexNormals();
-          geo.computeBoundingSphere();
+                  smooth(h, 210, 370) * 0.78 * (Z < 0 ? mg : 1),
+                );
+                k += 3;
+              }
+            geo.setAttribute("sand", new T.BufferAttribute(sand, 1));
+            geo.setAttribute("rut", new T.BufferAttribute(tracks, 1));
+            geo.setAttribute("position", new T.BufferAttribute(pos, 3));
+            geo.setAttribute("color", new T.BufferAttribute(colors, 3));
+            geo.setIndex(ids[0].clone().setUsage(T.DynamicDrawUsage));
+            geo.computeVertexNormals();
+            geo.computeBoundingSphere();
+          }
           const mesh = new T.Mesh(geo, terrain);
           mesh.userData.waterBank = pools.some(([x,z]) =>
             x > X*step-size/2-5 && x < (X+B)*step-size/2+5 &&
             z > Z*step-size/2-7 && z < (Z+B)*step-size/2+7) ||
             (Z*step-size/2 < 32 && (Z+B)*step-size/2 > -32);
           mesh.receiveShadow = true;
-          mesh.userData.lod = 0;
+          mesh.userData.lod = mesh.userData.waterBank ? 0 : 2;
+          if (mesh.userData.lod === 2) {
+            (geo.getIndex()!.array as Uint16Array).set(ids[2].array);
+            geo.setDrawRange(0, ids[2].count);
+          }
           scene.add(mesh);
           chunks.push(mesh);
           distantTile.detail = mesh;
           return () => {
+            jobEntry.built = false;
             scene.remove(mesh);
             const idx = chunks.indexOf(mesh);
             if (idx >= 0) chunks.splice(idx, 1);
             if (distantTile.detail === mesh) distantTile.detail = undefined;
             geo.dispose();
           };
-        },
-      );
+        }, undefined, bounds);
     }
   const seed = random(),
     props = new T.Group();
@@ -519,89 +618,16 @@ export function landscape(
       props.add(sign);
     }
   }
+  for (const prop of [...props.children]) if (!inMap(prop.position.x,prop.position.z)) {
+    props.remove(prop);
+    const mesh=prop as T.Mesh; mesh.geometry?.dispose();
+    const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+    for(const mat of mats) if(mat && mat!==wood && mat!==posts) {
+      (mat as T.MeshStandardMaterial).map?.dispose(); mat.dispose();
+    }
+  }
   batch(props);
   scene.add(props);
-  const time = { value: 0 };
-  const treeRange = { value: new T.Vector2(210, 250) };
-  const coverRange = { value: new T.Vector2(65, 90) };
-  // Remove residual light matte from the foliage before the GPU builds mipmaps.
-  const cutout = document.createElement("canvas");
-  cutout.width = plants.image.width;
-  cutout.height = plants.image.height;
-  const ctx = cutout.getContext("2d")!;
-  ctx.drawImage(plants.image, 0, 0);
-  const pixels = ctx.getImageData(0, 0, cutout.width, cutout.height),
-    data = pixels.data;
-  for (let i = 0; i < data.length; i += 4) {
-    const b = data[i + 2],
-      green = data[i + 1];
-    if (data[i + 3] < 93 || b > 150 || (green > 175 && green - b < 49)) {
-      data[i] = 71;
-      data[i + 1] = 86;
-      data[i + 2] = 39;
-      data[i + 3] = 0;
-    } else data[i + 3] = 255;
-  }
-  ctx.putImageData(pixels, 0, 0);
-  plants.image = cutout;
-  plants.needsUpdate = true;
-  const foliage = new T.MeshLambertMaterial({
-    map: plants,
-    alphaTest: 0.365,
-    side: T.DoubleSide,
-  });
-  const foliageLight = { value: new T.Vector3(0,1,0) }, foliageColor = { value: new T.Color() }, transmission = { value: .5 };
-  foliage.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { foliageLight, foliageColor, transmission, foliageRange: coverRange });
-    s.uniforms.tick = time;
-    s.fragmentShader = s.fragmentShader.replace(
-      "#include <normal_fragment_begin>",
-      "#include <normal_fragment_begin>\n if(dot(vViewPosition,vViewPosition)<2.56)discard;normal=normalize(mat3(viewMatrix)*vec3(0.,1.,.15));",
-    );
-    s.vertexShader =
-      "uniform float tick; varying float crownH; varying float leafVariation; varying float foliageDistance;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\n foliageDistance=distance(cameraPosition.xz,instanceMatrix[3].xz); leafVariation=fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913); crownH=clamp(position.y,0.,1.); transformed.x+=.018*position.y*sin(tick*1.6+instanceMatrix[3].x);",
-      );
-    s.fragmentShader =
-      "varying float crownH; varying float leafVariation; varying float foliageDistance; uniform vec2 foliageRange; uniform vec3 foliageLight,foliageColor; uniform float transmission;\n" +
-      s.fragmentShader.replace(
-        "#include <color_fragment>",
-        "#include <color_fragment>\n float fade=1.-smoothstep(foliageRange.x,foliageRange.y,foliageDistance); if(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>fade)discard; diffuseColor.rgb*=mix(.72,1.04,crownH)*mix(vec3(.91,.98,.86),vec3(1.04,.98,.91),leafVariation);",
-      );
-  };
-  const leafCompile = foliage.onBeforeCompile;
-  foliage.onBeforeCompile = (shader, renderer) => {
-    leafCompile.call(foliage, shader, renderer);
-    shader.fragmentShader = shader.fragmentShader.replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>")
-      .replace("#include <opaque_fragment>", `float backLight=pow(max(dot(-normalize(vViewPosition),normalize(mat3(viewMatrix)*foliageLight)),0.),3.);
-        outgoingLight+=diffuseColor.rgb*foliageColor*backLight*crownH*transmission*.18*getShadowMask();
-        #include <opaque_fragment>`);
-  };
-  // Both tree cutouts occupy the same row of the atlas. Select by trunk
-  // position so the crossed planes on each tree use the same cutout.
-  const trees = foliage.clone();
-  trees.customProgramCacheKey = () => "canopy";
-  trees.onBeforeCompile = (shader, renderer) => {
-    foliage.onBeforeCompile(shader, renderer);
-    shader.uniforms.foliageRange = treeRange;
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <uv_vertex>",
-      "#include <uv_vertex>\n vMapUv.x+=.5*step(.5,fract(instanceMatrix[3].x*.717+instanceMatrix[3].z*.913));",
-    );
-  };
-  const sprites = [0, 1, 2, 3].map((i) => {
-    const g = new T.PlaneGeometry(1, 1).translate(0, 0.473, 0),
-      uv = g.attributes.uv;
-    for (let j = 0; j < 4; j++)
-      uv.setXY(
-        j,
-        (i % 2) * 0.5 + 0.007 + 0.486 * uv.getX(j),
-        i < 2 ? 0.505 + 0.49 * uv.getY(j) : 0.006 + 0.487 * uv.getY(j),
-      );
-    return g;
-  });
   const rock = new T.IcosahedronGeometry(1, 1),
     pos = rock.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -622,7 +648,7 @@ export function landscape(
   }
   rock.computeVertexNormals();
   const stone = new T.MeshStandardMaterial({ map: earth, color: 0xb2af96 });
-  texturedDetail(stone, "forest_ground_04", 0.6, 2.4);
+  texturedDetail(stone, "ground", 0.6, 2.4);
   // Spatially batch compatible props. A single box and one cylinder serve
   // the whole network, and chunk activation stays independent of graphics.
   const boxGeometry = new T.BoxGeometry(),
@@ -636,16 +662,16 @@ export function landscape(
     stone: 0x706d64,
   };
   const compound = new T.MeshStandardMaterial({ roughness: 0.78 });
-  texturedDetail(compound, "concrete_wall_006", 0.35, 2);
+  texturedDetail(compound, "concrete", 0.35, 2);
   const batchesBySite = new Map<string, typeof structures>();
   for (const b of structures) {
+    if (!accessible(b.x,b.z,8)) continue;
     const id = [Math.round(b.x / 72), Math.round(b.z / 72), b.log].join("/");
     if (!batchesBySite.has(id)) batchesBySite.set(id, []);
     batchesBySite.get(id)!.push(b);
   }
   const tmpPos = new V(),
     tmpScale = new V(),
-    tmpQuat = new T.Quaternion(),
     tmpMat = new T.Matrix4(),
     tmpColor = new T.Color();
   const sites: T.InstancedMesh[] = [];
@@ -670,63 +696,62 @@ export function landscape(
     scene.add(mesh);
     sites.push(mesh);
   }
-  const woodlandModels = woodland(time, terrainWet, coverRange);
   const groups: {
-    x: number;
-    z: number;
-    batches: { mesh: T.InstancedMesh; kind: number }[];
+    x: number; z: number;
+    batches: { mesh: T.InstancedMesh; kind: number; variant: number; count: number; lod: number }[];
   }[] = [];
-  populate(d, (X, Z, lists) => {
-    record(lists);
-    // Store two crossed planes per tree first, followed by extra near planes.
-    const canopy = lists[0].concat(lists[1]);
-    lists[0] = canopy
-      .filter((_, i) => i % 3 !== 2)
-      .concat(canopy.filter((_, i) => i % 3 === 2));
-    lists[1] = [];
-    // Keep old and new ground cover in stable patches, never swap their shape
-    // on approach. Each new plant uses one mesh instead of two crossed cards.
-    for (const i of [2, 3]) {
-      lists[i + 3] = lists[i].filter((_, j) => j % 6 === 0);
-      lists[i] = lists[i].filter((_, j) => j % 6 > 1);
-    }
-    stream.add(X + 32, Z + 32, () => {
-      const batches: { mesh: T.InstancedMesh; kind: number }[] = [];
-      for (let i = 0; i < lists.length; i++) {
-        const list = lists[i];
-        if (!list.length) continue;
-        const o = new T.InstancedMesh(
-          i > 4 ? woodlandModels.cover[i - 5] : i === 4 ? (rockGeo ?? rock) : sprites[i],
-          i > 4 ? woodlandModels.coverMaterial : i === 4 ? (rockMat ?? stone) : i === 0 ? trees : foliage,
-          list.length,
-        );
-        for (let j = 0; j < list.length; j++) {
-          const m = list[j];
-          if (i === 2 || i === 3 || i > 4) {
-            m.decompose(tmpPos, tmpQuat, tmpScale);
-            tmpScale.z = tmpScale.x;
-            o.setMatrixAt(j, tmpMat.compose(tmpPos, tmpQuat, tmpScale));
-          } else o.setMatrixAt(j, m);
-          if (i === 0 || i === 4) d.winches.bindVisual(m.elements[12], m.elements[14], o, j);
-          const v = 0.38 + seed() * 0.46;
-          o.setColorAt(j, tmpColor.setRGB(v * 0.89, v, v * 0.95));
-        }
-        o.receiveShadow = true;
-        scene.add(o);
-        batches.push({ mesh: o, kind: i });
-      }
-      const group = { x: X + 32, z: Z + 32, batches };
-      groups.push(group);
-      return () => {
-        for (const { mesh: o, kind } of group.batches) {
-          if (kind === 0 || kind === 4) d.winches.unbindVisual(o);
-          scene.remove(o);
-          o.dispose();
-        }
-        const idx = groups.indexOf(group);
-        if (idx >= 0) groups.splice(idx, 1);
-      };
+  function instances(list: T.Matrix4[], geometry: T.BufferGeometry, material: T.Material, name: string) {
+    const mesh = new T.InstancedMesh(geometry, material, list.length);
+    mesh.name = name;
+    const tint = new T.Color();
+    list.forEach((matrix, i) => {
+      mesh.setMatrixAt(i, matrix);
+      const h = Math.sin(matrix.elements[12] * 12.9898 + matrix.elements[14] * 78.233) * 43758.5453;
+      const v = .94 + (h - Math.floor(h)) * .12;
+      mesh.setColorAt(i, tint.setRGB(v, v, v * .98));
     });
+    mesh.computeBoundingSphere(); mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  }
+  function unload(group: typeof groups[number]) {
+    for (const { mesh, kind } of group.batches) {
+      if (kind !== 3) d.winches.unbindVisual(mesh);
+      scene.remove(mesh); mesh.dispose();
+    }
+    groups.splice(groups.indexOf(group), 1);
+  }
+  populate(d, (X, Z, build) => {
+    stream.add(X + 32, Z + 32, () => {
+      const lists = build(), group: typeof groups[number] = { x: X + 32, z: Z + 32, batches: [] };
+      for (let variant = 0; variant < 4; variant++) {
+        const isRock = variant === 3;
+        const list = isRock ? lists[4] : lists[0].filter((_, i) => i % 3 === variant);
+        if (!list.length) continue;
+        const mesh = instances(list, isRock ? (rockGeo ?? rock) : vegetation.trees[variant][0],
+          isRock ? (rockMat ?? stone) : vegetation.treeMaterial, isRock ? "Forest rocks" : "GLB trees");
+        if (!isRock) mesh.geometry = vegetation.trees[variant][2];
+        list.forEach((m, i) => d.winches.bindVisual(m.elements[12], m.elements[14], mesh, i));
+        group.batches.push({ mesh, kind: isRock ? 4 : 0, variant, count: list.length, lod: 2 });
+      }
+      groups.push(group);
+      return () => unload(group);
+    }, () => vegetation.treeRange.value.y + 46, new T.Sphere(new V(X + 32, ground(X + 32, Z + 32) + 10, Z + 32), 65));
+    // Smaller cover cells keep regeneration within the existing frame budget,
+    // and unload grass well before the much wider terrain/tree stream.
+    for (let dx = 0; dx < 64; dx += 32) for (let dz = 0; dz < 64; dz += 32) {
+      stream.add(X + dx + 16, Z + dz + 16, () => {
+        const list = grassChunk(X + dx, Z + dz);
+        const group: typeof groups[number] = { x: X + dx + 16, z: Z + dz + 16, batches: [] };
+        if (list.length) {
+          const mesh = instances(list, vegetation.cover[0], vegetation.grassMaterial, "GLB grass");
+          mesh.geometry = vegetation.cover[2];
+          group.batches.push({ mesh, kind: 3, variant: 0, count: list.length, lod: 2 });
+        }
+        groups.push(group);
+        return () => unload(group);
+      }, () => vegetation.grassRange.value.y + 24, new T.Sphere(new V(X + dx + 16, ground(X + dx + 16, Z + dz + 16), Z + dz + 16), 32));
+    }
   });
 
   let siteIndex = 0;
@@ -745,6 +770,7 @@ export function landscape(
   log.rotation.x = 1.53;
   [298, 178, -124, 65].forEach((z, i) => {
     const x = roads(z)[0] - 5;
+    if (!accessible(x,z)) { log.scale.setScalar(0); log.updateMatrix(); logs.setMatrixAt(i,log.matrix); log.scale.setScalar(1); return; }
     log.position.set(x, ground(x, z) + 0.19, z);
     log.updateMatrix();
     logs.setMatrixAt(i, log.matrix);
@@ -762,6 +788,7 @@ export function landscape(
     tileL = 84;
   for (let tx = -448; tx < 448; tx += tileW) {
     for (let tz = -168; tz < 168; tz += tileL) {
+      if (!inMap(tx+tileW/2,tz+tileL/2,80)) continue;
       const cx = tx + tileW * 0.5,
         cz = tz + tileL * 0.5;
       const geometry = basinGeometry(
@@ -786,6 +813,7 @@ export function landscape(
     }
   }
   for (const lk of driveableLakes) {
+    if (!inMap(lk.x,lk.z,48)) continue;
     const geometry = basinGeometry(
       lk.x,
       lk.z,
@@ -806,60 +834,106 @@ export function landscape(
     waterMeshes.push(mesh);
   }
   for (const [x, z, h] of pools) {
+    if (!inMap(x,z)) continue;
     const geometry = basinGeometry(x, z, h, 10, 14, .32);
     if (!geometry.getAttribute("position")?.count) { geometry.dispose(); continue; }
     const pool = new T.Mesh(geometry, waterMat);
     pool.position.set(x, h, z);
     waterFinish.depth(pool, 0.28);
     scene.add(pool);
+    waterMeshes.push(pool);
   }
-  // Western Ghats layered panorama + distant valley village (no hollow fog-wall cylinder!)
-  const panorama = buildPanorama(scene);
+  // Western Ghats layered panorama + distant valley village (lazy-loaded only on Highland!)
+  const panorama =
+    buildPanorama && (!selectedMap || selectedMap.id === "highland")
+      ? buildPanorama(scene, vegetation)
+      : undefined;
   const last = new V();
+  const lastCamera = new V(Infinity, 0, 0), lastDirection = new V();
+  let lastPrefetch = -Infinity;
+  let lodPending = false;
   let lastQ = -1,
     revision = -1;
+  function prefetch(p: T.Vector3, view: StreamView, vx: number, vz: number, chunkDist: number, time: number) {
+    if (time > 1.5 || Math.abs(d.speed) > .5) workerPool.start();
+    if (!workerPool.activeWorkers) return;
+    const radius = chunkDist + 140;
+    workerPool.prune(p.x, p.z, radius + 90);
+    const lead = Math.min(2.8, 90 / (Math.hypot(vx, vz) || 1));
+    const aheadX = p.x + vx * lead, aheadZ = p.z + vz * lead;
+    let chosen: typeof terrainJobs[number] | undefined, best = Infinity;
+    for (const job of terrainJobs) {
+      if (job.built || workerPool.has(job.key)) continue;
+      const distSq = (job.cx - p.x) ** 2 + (job.cz - p.z) ** 2;
+      if (distSq > radius ** 2) continue;
+      const score = (.6 * distSq + .4 * ((job.cx - aheadX) ** 2 + (job.cz - aheadZ) ** 2)) *
+        view.priority(job.cx, job.cz, distSq, job.bounds);
+      if (score >= best || !workerPool.accepts(job.key, score)) continue;
+      best = score;
+      chosen = job;
+    }
+    if (!chosen) return;
+    const mats = new Float32Array(chunkVCount * 3);
+    const sand = new Float32Array(chunkVCount), tracks = new Float32Array(chunkVCount);
+    sampleChunkMaterials(chosen.X, chosen.Z, mats, sand, tracks);
+    workerPool.prefetch(chosen.key, chosen.cx, chosen.cz, chosen.X, chosen.Z, chosen.Z < 0, B, mats, sand, tracks, best);
+  }
   const update = (
     p: T.Vector3,
     q: number,
     wet: number,
     t: number,
-    night = 0,
-    waterEnv?: WaterEnv,
+    night: number,
+    waterEnv: WaterEnv | undefined,
+    view: StreamView,
+    vx: number,
+    vz: number,
   ) => {
-    panorama.update(night, p);
+    panorama?.update(night, p);
     waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining, waterEnv);
-    time.value = t;
-    transmission.value = [.25,.6,1][q];
-    if(waterEnv){foliageLight.value.copy(waterEnv.sunDir);foliageColor.value.copy(waterEnv.sunColor).multiplyScalar((1-night*.85)*(1-waterEnv.cloud*.7));}
+
+    if (waterEnv) vegetation.setSun(waterEnv.sunDir, waterEnv.sunColor, night, waterEnv.cloud);
     terrainWet.value = wet;
-    treeRange.value.set([155, 245, 315][q], [190, 285, 355][q]);
-    coverRange.value.set([45, 75, 95][q], [68, 100, 120][q]);
     terrain.roughness = 0.94 - wet * 0.27;
-    terrain.color.setScalar(1 - wet * 0.27);
+    terrain.color.setScalar(1 - wet * 0.16);
+    // Worker prefetch runs independently of camera-driven LOD updates.
+    const qi = Math.max(0, Math.min(2, q));
+    const chunkDist = [195, 295, 435][qi];
+    if (t - lastPrefetch >= .085) {
+      lastPrefetch = t;
+      prefetch(p, view, vx, vz, chunkDist, t);
+    }
     if (
-      q === lastQ &&
+      !lodPending && q === lastQ &&
       last.distanceToSquared(p) < 4 &&
+      lastCamera.distanceToSquared(view.position) < 4 &&
+      lastDirection.dot(view.direction) > .995 &&
       revision === stream.revision
     )
       return;
     revision = stream.revision;
     last.copy(p);
+    lastCamera.copy(view.position);
+    lastDirection.copy(view.direction);
     lastQ = q;
-    const shadowDist = [0, 56, 92][q];
-    const siteDist = 145 + q * 75;
-    const chunkDist = [175, 288, 435][q];
-    const lod0 = [48, 105, 135][q];
-    const lod1 = [98, 195, 240][q];
-    const rockDist = 115 + q * 55;
+    const shadowDist = [32, 60, 96][qi];
+    const siteDist = 155 + qi * 75;
+    const lod0 = [52, 105, 135][qi];
+    const lod1 = [104, 195, 240][qi];
+    const rockDist = 120 + qi * 55;
     for (const m of sites) {
       const dist =
         m.boundingSphere!.center.distanceTo(p) - m.boundingSphere!.radius;
       m.visible = dist < siteDist;
       m.castShadow = shadowDist > 0 && dist < shadowDist * 0.72;
     }
+    lodPending = false;
+    let terrainUpdates = 0;
     for (const m of chunks) {
-      const dist = m.geometry.boundingSphere!.center.distanceTo(p);
-      m.visible = dist < chunkDist;
+      const bounds = m.geometry.boundingSphere!;
+      m.visible = bounds.center.distanceTo(p) < chunkDist;
+      if (!m.visible || !view.sees(bounds, 22)) continue;
+      const dist = bounds.center.distanceTo(view.position);
       // Apply ±12m hysteresis on terrain LOD index switching to prevent boundary flickering.
       const prevLod = (m.userData.lod as number) ?? 0;
       let nextLod = prevLod;
@@ -873,25 +947,54 @@ export function landscape(
         if (dist < lod1 - 12) nextLod = dist < lod0 - 12 ? 0 : 1;
       }
       if (nextLod !== prevLod) {
+        if (dist > lod0 && terrainUpdates >= 8) {
+          lodPending = true;
+          continue;
+        }
+        terrainUpdates++;
         m.userData.lod = nextLod;
-        m.geometry.setIndex(ids[nextLod]);
+        // Each streamed chunk owns one reusable index buffer. Disposing one
+        // chunk must never invalidate an index buffer shared by other chunks.
+        const index = m.geometry.getIndex()!;
+        (index.array as Uint16Array).set(ids[nextLod].array);
+        index.needsUpdate = true;
+        m.geometry.setDrawRange(0, ids[nextLod].count);
       }
     }
     for (const tile of overview)
       farTerrain.setVisibleAt(tile.id, !tile.detail?.visible);
     for (const g of groups) {
-      const dist = Math.hypot(g.x - p.x, g.z - p.z);
-      for (const { mesh: o, kind: i } of g.batches) {
-        o.visible =
-          dist < (i < 2 ? treeRange.value.y + 42 : i === 4 ? rockDist : coverRange.value.y + 40);
-        o.castShadow = shadowDist > 0 && dist < shadowDist && i !== 3;
+      const vehicleDist = Math.hypot(g.x - p.x, g.z - p.z);
+      const dist = Math.hypot(g.x - view.position.x, g.z - view.position.z);
+      for (const batch of g.batches) {
+        const { mesh, kind, variant } = batch;
+        const grass = kind === 3;
+        mesh.visible = vehicleDist < (kind === 4 ? rockDist : grass ? vegetation.grassRange.value.y + 24 : vegetation.treeRange.value.y + 46);
+        mesh.castShadow = !grass && shadowDist > 0 && vehicleDist < shadowDist;
+        mesh.receiveShadow = true;
+        // Three.js tests each pass against its own frustum. Keep offscreen
+        // batches resident for turns, reflections and offscreen shadow casters.
+        if (kind === 4 || !mesh.visible || (!mesh.castShadow && !view.sees(mesh.boundingSphere!, 18))) continue;
+        const near = grass ? [0, 20, 28][qi] : [0, 38, 52][qi];
+        const middle = grass ? [23, 38, 54][qi] : [57, 91, 125][qi];
+        let lod = batch.lod;
+        if (lod === 0 && dist > near + 8) lod = 1;
+        if (lod === 1 && dist > middle + 8) lod = 2;
+        if (lod === 2 && dist < middle - 8) lod = 1;
+        if (lod === 1 && qi > 0 && dist < near - 8) lod = 0;
+        if (qi === 0) lod = Math.max(1, lod);
+        if (lod !== batch.lod) {
+          batch.lod = lod;
+          mesh.geometry = grass ? vegetation.cover[lod] : vegetation.trees[variant][lod];
+        }
+        mesh.count = grass ? Math.ceil(batch.count * [0.38, 0.68, 1][qi] * [1, .85, .55][lod]) : batch.count;
       }
     }
   };
   return Object.assign(update, { water: waterFinish, waterMeshes, dispose() {
-    woodlandModels.dispose();
-    // Some LOD resources may not be attached to a visible mesh at shutdown.
-    for (const geometry of sprites) geometry.dispose();
-    trees.dispose(); foliage.dispose();
+    workerPool.dispose();
+    panorama?.dispose();
+    for (const group of [...groups]) unload(group);
+
   } });
 }
