@@ -44,11 +44,16 @@ type ChunkJob = {
 // hysteresis so GPU memory stays bounded across the entire map.
 export class WorldStream {
   private jobs: ChunkJob[] = [];
+  private resident = new Set<ChunkJob>();
+  private idleX = Infinity;
+  private idleZ = Infinity;
+  private idleRadius = 0;
   revision = 0;
   loaded = 0;
 
   add(x: number, z: number, build: () => (() => void) | void, range?: () => number, bounds?: Sphere) {
     this.jobs.push({ x, z, built: false, build, range, bounds });
+    this.idleX = Infinity;
   }
 
   private nearest(px: number, pz: number, radius: number, aheadX = px, aheadZ = pz, view?: StreamView) {
@@ -78,20 +83,30 @@ export class WorldStream {
     view?: StreamView,
   ) {
     const speed = Math.hypot(vx, vz);
-    const look = Math.min(90, speed * 2.8);
-    const lx = speed > 0.5 ? p.x + (vx / speed) * look : p.x;
-    const lz = speed > 0.5 ? p.z + (vz / speed) * look : p.z;
+    const look = speed > 0.5 ? Math.min(90, speed * 2.8) : 0;
+    const lx = look ? p.x + (vx / speed) * look : p.x;
+    const lz = look ? p.z + (vz / speed) * look : p.z;
     const loadBudget = speed > 14 ? 2 : 1;
     const t0 = performance.now();
     let changed = false;
+    const reach = radius + look;
+    // A rotation only changes scoring. Once every eligible job is built, wait
+    // for movement or a larger predictive range before scanning them again.
+    const covered = reach === this.idleRadius && (p.x - this.idleX) ** 2 + (p.z - this.idleZ) ** 2 < 1;
 
-    for (let i = 0; i < loadBudget; i++) {
+    for (let i = 0; !covered && i < loadBudget; i++) {
       if (i > 0 && performance.now() - t0 >= maxLoadMs) break;
-      const job = this.nearest(p.x, p.z, radius + look, lx, lz, view);
-      if (!job) break;
+      const job = this.nearest(p.x, p.z, reach, lx, lz, view);
+      if (!job) {
+        this.idleX = p.x;
+        this.idleZ = p.z;
+        this.idleRadius = reach;
+        break;
+      }
       const cleanup = job.build();
       job.unload = typeof cleanup === "function" ? cleanup : undefined;
       job.built = true;
+      if (job.unload) this.resident.add(job);
       this.loaded++;
       this.revision++;
       changed = true;
@@ -100,14 +115,14 @@ export class WorldStream {
     // Unload at most 1 distant chunk per frame outside the hysteresis margin
     // so GC and GPU buffer teardown never stack with chunk loading spikes.
     const unloadSq = unloadRadius * unloadRadius;
-    for (let i = 0; i < this.jobs.length; i++) {
-      const job = this.jobs[i];
-      if (!job.built || !job.unload) continue;
+    for (const job of this.resident) {
       const dSq = (p.x - job.x) ** 2 + (p.z - job.z) ** 2;
       if (dSq > Math.min(unloadSq, ((job.range?.() ?? unloadRadius) + 64) ** 2)) {
-        const fn = job.unload;
+        const fn = job.unload!;
         job.unload = undefined;
         job.built = false;
+        this.resident.delete(job);
+        this.idleX = Infinity;
         fn();
         this.loaded--;
         this.revision++;
@@ -129,18 +144,24 @@ export class WorldStream {
     ).length;
     let done = 0;
     progress(done, total);
+    let started = performance.now(), jobsThisFrame = 0;
     for (;;) {
       const job = this.nearest(p.x, p.z, radius);
       if (!job) break;
       const cleanup = job.build();
       job.unload = typeof cleanup === "function" ? cleanup : undefined;
       job.built = true;
+      if (job.unload) this.resident.add(job);
       this.loaded++;
       this.revision++;
       progress(++done, total);
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      );
+      // Keep the loading screen responsive without charging a whole refresh
+      // interval for each inexpensive chunk.
+      if (++jobsThisFrame >= 4 || performance.now() - started >= 3) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        started = performance.now();
+        jobsThisFrame = 0;
+      }
     }
   }
 }

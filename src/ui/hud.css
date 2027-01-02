@@ -160,18 +160,6 @@
   fill: #d0d8de;
   font: italic 700 10px "Barlow Condensed", sans-serif;
 }
-#needle {
-  transform-origin: 90px 90px;
-  transition: transform 65ms linear;
-}
-.needle-body {
-  fill: #f97316;
-}
-.needle-cap {
-  fill: #242a30;
-  stroke: #7a8690;
-  stroke-width: 1.5;
-}
 .speedo-readout {
   position: absolute;
   inset: 0;

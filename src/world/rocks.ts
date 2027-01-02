@@ -894,6 +894,8 @@ export function rockSystem(
     im.castShadow = true;
     im.receiveShadow = true;
     im.computeBoundingSphere();
+    // Instance transforms are already expressed in world coordinates.
+    im.matrixAutoUpdate = im.matrixWorldAutoUpdate = false;
     scene.add(im);
     meshes.push(im);
   }

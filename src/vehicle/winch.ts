@@ -14,6 +14,7 @@ export class Winches {
   anchors: Anchor[] = [];
   private cells = new Map<string, Anchor[]>();
   private registered = new Set<Anchor>();
+  private visualAnchors = new WeakMap<Mesh, Set<Anchor>>();
   private cell(x: number, z: number) {
     return `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
   }
@@ -39,15 +40,20 @@ export class Winches {
       if (
         Math.abs(anchor.point.x - x) < 0.01 &&
         Math.abs(anchor.point.z - z) < 0.01
-      )
+      ) {
         anchor.visuals.push({ object, instance });
+        let anchors = this.visualAnchors.get(object);
+        if (!anchors) this.visualAnchors.set(object, anchors = new Set());
+        anchors.add(anchor);
+      }
   }
   unbindVisual(object: Mesh) {
-    for (const anchor of this.anchors) {
+    for (const anchor of this.visualAnchors.get(object) ?? []) {
       for (let i = anchor.visuals.length - 1; i >= 0; i--) {
         if (anchor.visuals[i].object === object) anchor.visuals.splice(i, 1);
       }
     }
+    this.visualAnchors.delete(object);
   }
   get active() {
     return this.cables.findIndex((c) => c.anchor !== null);

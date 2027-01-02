@@ -1,19 +1,22 @@
-import { inMap, accessible } from "./expeditions.ts";
+import { forestSpecies, treeCount, trunks } from "./tree-pack.ts";
+import { inMap, accessible, selectedMap } from "./expeditions.ts";
 import { pieces } from "./infrastructure.ts";
 import { park, mudAnnex, rockAnnex, nearest } from "./network.ts";
 import { structures, recoveryPosts } from "./structures.ts";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
-import { pads, ground, roads, route, random } from "./map.ts";
+import { pads, ground, route, random, terrainHeight } from "./map.ts";
 import {
   sampleWaterNetwork,
   driveableLakes,
   driveableLakeNorm,
 } from "./water-network.ts";
 import type { Drive } from "../vehicle/drive.ts";
+type ForestChunk = { trees: Map<number, T.Matrix4[]>; rocks: T.Matrix4[] };
+
 export function populate(
   d: Drive,
-  visit?: (x: number, z: number, build: () => T.Matrix4[][]) => void,
+  visit?: (x: number, z: number, build: () => ForestChunk) => void,
 ) {
   const chunks: {
     x: number;
@@ -69,6 +72,7 @@ export function populate(
     if (
       block.solid &&
       block.log &&
+      accessible(block.x, block.z, 8) &&
       block.w >= 0.4 &&
       block.l >= 3 &&
       block.y <= ground(block.x, block.z) + 0.4
@@ -86,15 +90,6 @@ export function populate(
     d.world.createCollider(
       R.ColliderDesc.cuboid(0.11, 0.44, 9).setTranslation(s * 2.54, 2, 0),
     );
-  for (const z of [298, 178, -124, 65]) {
-    if (!accessible(roads(z)[0]-5,z)) continue;
-    const x = roads(z)[0] - 5,
-      y = ground(x, z);
-    d.winches.register("Embedded log", x, y + 0.4, z, 0.36);
-    d.world.createCollider(
-      R.ColliderDesc.cuboid(0.29, 0.31, 3).setTranslation(x, y + 0.19, z),
-    );
-  }
   for (const north of [false, true])
     for (let X = -448; X < 448; X += 64)
       for (let Z = north ? -1280 : -448; Z < (north ? -448 : 448); Z += 64) {
@@ -103,7 +98,9 @@ export function populate(
         let generated = false;
         const build = (visual = true) => {
           const seed = random(31822 + (X + 448) * 193 + (Z + 1280) * 977);
-          const lists: T.Matrix4[][] = [[], [], [], [], []];
+          const trees = new Map<number, T.Matrix4[]>(), rocks: T.Matrix4[] = [];
+          const mapId = selectedMap?.id;
+          const plants = random(7823 + (X + 448) * 311 + (Z + 1280) * 191);
           const dummy = new T.Object3D();
           function put(
             i: number,
@@ -120,7 +117,12 @@ export function populate(
             dummy.rotation.set(0, a, 0);
             dummy.scale.set(w, h, l);
             dummy.updateMatrix();
-            lists[i].push(dummy.matrix.clone());
+            if (i < 0) rocks.push(dummy.matrix.clone());
+            else {
+              let list = trees.get(i);
+              if (!list) trees.set(i, list = []);
+              list.push(dummy.matrix.clone());
+            }
           }
           const positions: { x: number; z: number }[] = [];
           for (let j = 0; j < 159; j++) {
@@ -145,17 +147,22 @@ export function populate(
                 ) / 2;
               if (slope > 1.1) continue;
               positions.push({ x, z });
-              const h = 10 + seed() * 10,
-                widthScale = h * (0.86 + seed() * 0.24);
-              put(0, x, y - 0.08, z, widthScale, h, widthScale, angle);
-              if (!generated && accessible(x,z,8)) {
-                d.winches.register("Tree", x, y + 0.8, z, widthScale * 0.027);
-                items.push(
-                  R.ColliderDesc.cylinder(
-                    h * 0.29,
-                    widthScale * 0.027,
-                  ).setTranslation(x, y + h * 0.29 - 0.08, z),
-                );
+              const age = seed(), spread = .89 + seed() * .22;
+              const highland = mapId === "highland" || north;
+              const shore = mapId === "waterlands" && y < 23;
+              const variant = forestSpecies(mapId, x, z, y, slope, plants());
+              const h = (highland ? 11 : shore ? 8 : 10) + age * (highland ? 12 : 9);
+              // Broad autumn crowns stay fuller inside the stand and taper
+              // toward road shoulders, where large cards can fill the camera.
+              const shoulder = Math.min(1, (dist - width - 2.4) / 8);
+              const crown = variant === 3 || variant === 8 ? .72 + .28 * shoulder : 1;
+              const widthScale = h * spread * crown, base = terrainHeight(x, z) - .06;
+              const radius = widthScale * trunks[variant], halfHeight = h * .15;
+              put(variant, x, base, z, widthScale, h, widthScale, angle);
+              if (!generated && accessible(x, z, 8)) {
+                d.winches.register("Tree", x, base + .85, z, radius);
+                items.push(R.ColliderDesc.cylinder(halfHeight, radius)
+                  .setTranslation(x, base + halfHeight, z));
               }
             } else {
               const on = dist < width;
@@ -200,7 +207,7 @@ export function populate(
                       ground(x, z + h * 0.4),
                     )
                   : y;
-              put(4, x, base - h * 0.18, z, h * 1.24, h * 0.88, h, angle);
+              put(-1, x, base - h * 0.18, z, h * 1.24, h * 0.88, h, angle);
               if (h >= 1.2 && !generated && accessible(x,z,8))
                 d.winches.register(
                   "Stable rock",
@@ -229,7 +236,20 @@ export function populate(
             }
           }
           generated = true;
-          return lists;
+          if (visual) {
+            // One local understory palette entry keeps each chunk to one small-plant batch.
+            const choices = selectedMap?.id === "waterlands" ? [2, 0, 2, 4] : north ? [0, 3, 4] : [1, 1, 3, 4];
+            const variant = treeCount + choices[Math.floor(plants() * choices.length)];
+            for (let j = 0; j < 22; j++) {
+              const x = X + plants() * 64, z = Z + plants() * 64;
+              const site = vegetationSite(x, z);
+              if (!site || site.dist < site.width + 1.7 || site.dist > 33) continue;
+              if (positions.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < 2.25)) continue;
+              const h = .8 + plants() * 1.1;
+              put(variant, x, terrainHeight(x, z) - .04, z, h, h, h, plants() * Math.PI * 2);
+            }
+          }
+          return { trees, rocks };
         };
         chunks.push({
           x: X + 32,

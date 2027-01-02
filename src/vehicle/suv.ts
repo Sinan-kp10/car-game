@@ -5,10 +5,14 @@ import { extractSteering } from "./model-geometry.ts";
 import { createCluster } from "./cluster.ts";
 import type { Drive } from "./drive";
 
-export function batch(group: T.Group) {
-  const sets = new Map<T.Material, T.BufferGeometry[]>();
+export function batch(group: T.Group, cellSize = 0) {
+  const cells = new Map<string, Map<T.Material, T.BufferGeometry[]>>();
+  const source = new Set<T.BufferGeometry>();
   for (const child of [...group.children]) {
     if (!(child instanceof T.Mesh)) continue;
+    const key = cellSize ? `${Math.floor(child.position.x / cellSize)},${Math.floor(child.position.z / cellSize)}` : "";
+    let sets = cells.get(key);
+    if (!sets) cells.set(key, sets = new Map());
     child.updateMatrix();
     const g = child.geometry.index
       ? child.geometry.toNonIndexed()
@@ -16,13 +20,17 @@ export function batch(group: T.Group) {
     g.applyMatrix4(child.matrix);
     if (!sets.has(child.material)) sets.set(child.material, []);
     sets.get(child.material)!.push(g);
+    source.add(child.geometry);
     group.remove(child);
   }
-  sets.forEach((list, m) => {
-    const mesh = new T.Mesh(mergeGeometries(list), m);
+  for (const sets of cells.values()) for (const [material, list] of sets) {
+    const geometry = list.length === 1 ? list[0] : mergeGeometries(list)!;
+    if (list.length > 1) for (const part of list) part.dispose();
+    const mesh = new T.Mesh(geometry, material);
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
-  });
+  }
+  for (const geometry of source) geometry.dispose();
 }
 
 // Asset coordinates: +Z forward; road wheels are merged by material.

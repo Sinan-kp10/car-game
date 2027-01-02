@@ -1,11 +1,11 @@
 Vegetation supplied by the user. Attribution copied from source GLB metadata.
 
-Tree Animate — RandyGF (https://sketchfab.com/RandyGF)
-Source: https://sketchfab.com/3d-models/tree-animate-f0f9eb5e6c104bbb8e1f41c97019e6f2
+Low Poly Forest Tree Pack ? 99.Miles (https://sketchfab.com/99.Miles)
+Source: https://sketchfab.com/3d-models/low-poly-forest-tree-pack-5ff5a51e74324845a4e4905f182dfb2b
 License: Creative Commons Attribution 4.0
 https://creativecommons.org/licenses/by/4.0/
-Original: models/tree/tree_animate.glb
-Modified derivative: models/tree/forest.glb
+Modified pack: models/tree/low_poly_forest_tree_pack.glb
+Unused maps and presentation objects were removed. Models are instanced individually, with normalized origins and a shared color atlas.
 
 Grass — Somersby (https://sketchfab.com/Somersby)
 Source: https://sketchfab.com/3d-models/grass-4e535b6097fa46218e85c3e0aab7826d
@@ -17,4 +17,4 @@ Modified derivative: models/grass/cover.glb
 Modifications: normalized placement, separated tree variants, reduced geometry
 and grass-card density for LODs, simplified materials, removed animation and
 unused maps. Source color textures and embedded attribution are preserved.
-Original source files remain unchanged. No endorsement by the authors is implied.
+The original grass file remains unchanged. No endorsement by the authors is implied.

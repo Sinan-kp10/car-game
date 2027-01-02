@@ -4,10 +4,10 @@ All runtime resources are local. There is no music.
 
 ## Current vegetation
 
-- User-provided `public/models/tree/tree_animate.glb`: **Tree Animate**, RandyGF, CC BY 4.0. Source and attribution are retained in the GLB metadata and `public/licenses/Vegetation.txt`.
+- User-provided `public/models/tree/low_poly_forest_tree_pack.glb`: **Low Poly Forest Tree Pack**, 99.Miles, CC BY 4.0. This is the sole tree source. The optimized pack retains the vegetation geometry, original color maps, and attribution.
 - User-provided `public/models/grass/grass.glb`: **Grass**, Somersby, CC BY-NC 4.0 (noncommercial). Source and attribution are retained in the GLB metadata and `public/licenses/Vegetation.txt`.
-- `forest.glb` and `cover.glb` beside those sources are optimized derivatives used at runtime. Three tree variants retain full near geometry with simplified medium/far LODs. Grass LODs retain complete authored cards at reduced densities. Materials retain source color textures; obsolete specular/gloss maps and morph animation data are omitted. Tree materials share one runtime atlas.
-- Optional regeneration: `node tools/optimize-vegetation.mjs` uses the meshoptimizer package already supplied by the development dependencies. Normal builds use the checked-in derivatives and require no conversion step.
+- Four multipart trees, eight authored distant trees, and five understory meshes share a runtime color atlas. Close and distant batches use shared geometry and opaque alpha testing. Grass uses the separate `cover.glb` derivative.
+- Optional regeneration: `node tools/optimize-vegetation.mjs` rebuilds the grass derivative. Normal builds use the checked-in derivatives and require no conversion step.
 
 ## Current vehicle and PBR assets
 

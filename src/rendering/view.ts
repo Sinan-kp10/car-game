@@ -152,6 +152,8 @@ export function view(
   }
   scene.environment = envTex;
   scene.environmentIntensity = 0.68;
+  vegetation.setTreeEnvironment(hdrEnv ?? envTex);
+  vegetation.setTreeEnvironmentIntensity(scene.environmentIntensity);
   const sky = new T.Mesh(
     new T.SphereGeometry(4600, 36, 24),
     new T.ShaderMaterial({
@@ -475,6 +477,7 @@ export function view(
       (targetWarm - sky.material.uniforms.warm.value) * blend);
     scene.environmentIntensity =
       [0.68, 0.60, 0.50, 0.56][w] * (1 - night * 0.72);
+    vegetation.setTreeEnvironmentIntensity(scene.environmentIntensity);
     renderer.toneMappingExposure +=
       ([0.92, 0.98, 1.0, 0.96][w] * (1 + night * 0.22) -
         renderer.toneMappingExposure) *
@@ -725,20 +728,20 @@ export function view(
     particles.update(dt, d, q, night, camera);
     const sunVec = sky.material.uniforms.sunDir.value;
     const shadowDue = time - lastShadowTime >= [1 / 30, 1 / 45, 1 / 60][q];
+    const shadowRevision = land.shadowRevision();
     if (
       forceShadow ||
       snapped ||
-      time < 2.5 ||
       w !== lastShadowW ||
-      (shadowDue && (lastShadowRevision !== stream.revision || Math.abs(d.speed) > 0.08 ||
-        lastShadowPos.distanceToSquared(p) > 0.0025 ||
+      (shadowDue && (lastShadowRevision !== shadowRevision || Math.abs(d.speed) > 0.08 ||
+        lastShadowPos.distanceToSquared(p) > Math.max(.05, texel * 1.5) ** 2 ||
         lastShadowSun.distanceToSquared(sunVec) > 0.00001))
     ) {
       renderer.shadowMap.needsUpdate = true;
       lastShadowPos.copy(p);
       lastShadowSun.copy(sunVec);
       lastShadowW = w;
-      lastShadowRevision = stream.revision;
+      lastShadowRevision = shadowRevision;
       lastShadowTime = time;
       forceShadow = false;
     }
@@ -750,7 +753,7 @@ export function view(
     renderer.render(scene, camera);
     if (refreshShadow) cachedShadowMatrix.copy(sun.shadow.matrix);
     // Capture after the main shadow pass; the next frame uses the finished target.
-    land.water.reflection.render(renderer, scene, camera, q, time);
+    land.water.reflection.render(renderer, scene, camera, q, time, stream.revision);
   }
   function dispose() {
     winches.dispose();
@@ -758,7 +761,8 @@ export function view(
     land.water.reflection.dispose();
     land.dispose();
     hdrTarget?.dispose();
-    const resources = new Set<{ dispose(): void }>([earth, envTex]);
+    const resources = new Set<{ dispose(): void }>([earth, forestRockMat, ...rockGeos.geos]);
+    if (!hdrTarget) resources.add(envTex);
     scene.traverse((obj) => {
       if (obj instanceof T.InstancedMesh || obj instanceof T.BatchedMesh)
         resources.add(obj);
@@ -780,8 +784,6 @@ export function view(
     sun.shadow.dispose();
     mud.dispose();
     rocks.dispose();
-    forestRockMat.dispose();
-
     for (const r of resources) if (!shared.has(r)) r.dispose();
     renderer.renderLists.dispose();
   }

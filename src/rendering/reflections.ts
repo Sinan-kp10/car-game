@@ -16,11 +16,11 @@ export function waterReflection(material: T.Material) {
   const hidden: T.Object3D[] = [];
   const lastPosition = new T.Vector3();
   const lastRotation = new T.Quaternion();
-  let mirror: Reflector | undefined, lastTime = -Infinity, lastPlane = -10000;
+  let mirror: Reflector | undefined, lastTime = -Infinity, lastPlane = -10000, lastRevision = -1;
   return {
     uniforms,
     add(mesh: T.Mesh) { surfaces.push({ mesh, bounds: new T.Box3().setFromObject(mesh) }); },
-    render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, q: number, time: number) {
+    render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, q: number, time: number, revision: number) {
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const qi = Math.max(0, Math.min(2, q));
       let selected: typeof surfaces[number] | undefined, nearest = [60, 85, 115][qi] ** 2;
@@ -42,7 +42,9 @@ export function waterReflection(material: T.Material) {
       const plane = selected.mesh.position.y;
       const moved = lastPosition.distanceToSquared(camera.position) > .015 ||
         Math.abs(lastRotation.dot(camera.quaternion)) < .99995;
-      const interval = moved ? [1/8, 1/12, 1/20][qi] : .25;
+      // While parked, the water shader still animates waves and distortion from
+      // the cached image. Refresh promptly when the view or streamed scene changes.
+      const interval = moved || revision !== lastRevision ? [1/8, 1/12, 1/20][qi] : [.5, .4, .33][qi];
       if (Math.abs(plane - lastPlane) < .01 && time - lastTime < interval) {
         uniforms.waterReflectionStrength.value = 1; return;
       }
@@ -68,7 +70,7 @@ export function waterReflection(material: T.Material) {
           .multiply(inverse.copy(mirror.matrixWorld).invert());
         uniforms.waterReflectionPlane.value = plane;
         uniforms.waterReflectionStrength.value = 1;
-        lastTime = time; lastPlane = plane;
+        lastTime = time; lastPlane = plane; lastRevision = revision;
         lastPosition.copy(camera.position);
         lastRotation.copy(camera.quaternion);
       } finally {

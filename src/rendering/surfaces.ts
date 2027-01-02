@@ -88,13 +88,15 @@ export function texturedDetail(
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
-        vec2 grain=texture2D(detailnor_gl,detailUV).xy*2.-1.;
-        vec3 dpdx=dFdx(-vViewPosition),dpdy=dFdy(-vViewPosition);
         vec2 duvdx=dFdx(detailUV),duvdy=dFdy(detailUV);
-        vec3 tangent=dpdx*duvdy.y-dpdy*duvdx.y;
-        vec3 bitangent=-dpdx*duvdy.x+dpdy*duvdx.x;
-        tangent/=max(length(tangent),.0001); bitangent/=max(length(bitangent),.0001);
-        normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*${(amount * 0.25).toFixed(2)}*detailFade);`,
+        vec3 dpdx=dFdx(-vViewPosition),dpdy=dFdy(-vViewPosition);
+        if(detailFade>0.) {
+          vec2 grain=textureGrad(detailnor_gl,detailUV,duvdx,duvdy).xy*2.-1.;
+          vec3 tangent=dpdx*duvdy.y-dpdy*duvdx.y;
+          vec3 bitangent=-dpdx*duvdy.x+dpdy*duvdx.x;
+          tangent/=max(length(tangent),.0001); bitangent/=max(length(bitangent),.0001);
+          normal=normalize(normal+(tangent*grain.x+bitangent*grain.y)*${(amount * 0.25).toFixed(2)}*detailFade);
+        }`,
         );
   };
   material.customProgramCacheKey = () => `detail-${asset}-${amount}-${metres}`;

@@ -278,12 +278,12 @@ export function buildPanorama(scene: T.Scene, vegetation: VegetationAssets) {
   resources.push(wallGeo, wallMat, roofGeo, roofMat);
 
   // The unreachable valley reuses the GLB's lowest LOD in spatial batches.
-  const treeMaterial = vegetation.treeMaterial.clone();
+  const treeMaterial = vegetation.createDistantTreeMaterial();
   const forest = new T.Group(), cells = new Map<string, { variant: number; matrices: T.Matrix4[] }>();
   for (let i = 0; i < 260; i++) {
     const r = 45 + rng() * 340, angle = rng() * Math.PI * 2;
     const x = villageCx + Math.cos(angle) * r * 1.5, z = villageCz + Math.sin(angle) * r * .9;
-    const variant = i % 3, key = Math.floor(x / 192) + "/" + Math.floor(z / 192) + "/" + variant;
+    const variant = 4 + i % 8, key = Math.floor(x / 192) + "/" + Math.floor(z / 192) + "/" + variant;
     if (!cells.has(key)) cells.set(key, { variant, matrices: [] });
     dummy.position.set(x, valleyFloorY(x, z), z);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0); dummy.scale.setScalar(10 + rng() * 9);

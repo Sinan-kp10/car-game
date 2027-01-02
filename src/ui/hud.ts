@@ -49,10 +49,6 @@ function speedoDial() {
     <path class="dial-arc" d="${arc(135, 405, 78)}"/>
     <path class="dial-red" d="${arc(375, 405, 78)}"/>
     ${ticks.join("")}
-    <g id="needle" transform="rotate(-135 90 90)">
-      <polygon class="needle-body" points="88,96 90,22 92,96"/>
-      <circle class="needle-cap" cx="90" cy="90" r="6"/>
-    </g>
   </svg>`;
 }
 
@@ -168,7 +164,6 @@ export function createHud(
 
   const speedEl = number("speed"),
     rpmEl = number("rpm"),
-    needle = get("needle"),
     tachSegEls = Array.from(get("tach-bar").children) as HTMLElement[],
     slipSegEls = Array.from(get("slip-meter").children) as HTMLElement[],
     mode = get("mode"),
@@ -184,8 +179,7 @@ export function createHud(
     cockpitMode = get("cockpit-mode"),
     cockpitDrive = get("cockpit-drive");
 
-  let lastKmh = -1,
-    lastRpm = -1,
+  let lastRpm = -1,
     lastTachSegs = -1,
     lastSlipSegs = -1,
     lastGear = -99,
@@ -193,13 +187,7 @@ export function createHud(
     slidingMask = -1;
 
   return (d: Drive, snap = false) => {
-    const kmh = Math.round(Math.abs(d.speed) * 3.6);
-    if (kmh !== lastKmh) {
-      lastKmh = kmh;
-      speedEl(kmh);
-      const deg = -135 + Math.min(maxSpeedKmh, kmh) * (270 / maxSpeedKmh);
-      needle.setAttribute("transform", `rotate(${deg.toFixed(1)} 90 90)`);
-    }
+    speedEl(Math.round(Math.abs(d.speed) * 3.6));
 
     const revs = Math.round(d.rpm);
     if (revs !== lastRpm) {

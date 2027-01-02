@@ -831,7 +831,7 @@ async function start() {
         });
       const [earth, treeModel, grassModel, vehicleModel, hdrEnv] = await Promise.all([
         track(loader.loadAsync("./assets/earth.png")),
-        track(gltfLoader.loadAsync("./models/tree/forest.glb")),
+        track(gltfLoader.loadAsync("./models/tree/low_poly_forest_tree_pack.glb")),
         track(gltfLoader.loadAsync("./models/grass/cover.glb")),
         track(gltfLoader.loadAsync("./models/vehicles/player-vehicle.glb")),
         track(rgbeLoader.loadAsync("./assets/env/sky_1k.hdr").catch(() => undefined)),

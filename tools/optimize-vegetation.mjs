@@ -1,10 +1,6 @@
-// Optional authoring step; the checked-in GLBs need no build-time conversion.
-// Uses meshoptimizer already supplied by @types/three. Source GLBs stay intact.
+// Optional grass authoring step. Normal builds use the checked-in derivative.
 import fs from "node:fs";
 import { Matrix4, Vector3 } from "three";
-import { MeshoptSimplifier } from "meshoptimizer";
-await MeshoptSimplifier.ready;
-MeshoptSimplifier.useExperimentalFeatures = true;
 
 function read(path) {
   const file = fs.readFileSync(path),
@@ -213,79 +209,6 @@ function writer(source) {
     },
   };
 }
-function simplify(part, ratio, error) {
-  // Weld matching position/UV seams before simplifying, keeping texture
-  // boundaries intact and removing duplicated faces.
-  const vertices = new Map(),
-    remap = [];
-  for (let i = 0; i < part.position.length / 3; i++) {
-    const key = [
-      ...part.position.slice(i * 3, i * 3 + 3),
-      ...part.uv.slice(i * 2, i * 2 + 2),
-    ]
-      .map((v) => Math.round(v * 1e5))
-      .join(",");
-    if (!vertices.has(key)) vertices.set(key, i);
-    remap[i] = vertices.get(key);
-  }
-  const faces = new Set(),
-    welded = [];
-  for (let i = 0; i < part.indices.length; i += 3) {
-    const face = part.indices.slice(i, i + 3).map((v) => remap[v]);
-    const key = [...face].sort((a, b) => a - b).join(",");
-    if (new Set(face).size < 3 || faces.has(key)) continue;
-    faces.add(key);
-    welded.push(...face);
-  }
-  const [indices] = MeshoptSimplifier.simplifyWithAttributes(
-    new Uint32Array(welded),
-    new Float32Array(part.position),
-    3,
-    new Float32Array(part.uv),
-    2,
-    [0.1, 0.1],
-    null,
-    Math.floor((part.indices.length * ratio) / 3) * 3,
-    error,
-    ["Prune"],
-  );
-  return { ...part, indices: Array.from(indices) };
-}
-const tree = read("public/models/tree/tree_animate.glb"),
-  trees = writer(tree);
-for (let variant = 0; variant < 3; variant++) {
-  const centers = [0, -68.5, -148];
-  const parts = tree.meshes.map((p) => {
-    const indices = [];
-    for (let i = 0; i < p.indices.length; i += 3) {
-      const x =
-        (p.position[p.indices[i] * 3] +
-          p.position[p.indices[i + 1] * 3] +
-          p.position[p.indices[i + 2] * 3]) /
-        3;
-      const closest = centers.map((c) => Math.abs(c - x));
-      if (closest.indexOf(Math.min(...closest)) === variant)
-        indices.push(...p.indices.slice(i, i + 3));
-    }
-    return {
-      ...p,
-      indices,
-      position: p.position.map(
-        (v, i) =>
-          (v - (i % 3 === 0 ? centers[variant] : i % 3 === 1 ? -0.64148 : 0)) /
-          75.6,
-      ),
-    };
-  });
-  for (let lod = 0; lod < 3; lod++)
-    trees.add(
-      `tree_${variant}_${lod}`,
-      parts.map((p) =>
-        simplify(p, [.32, .14, .055][lod], [.012, .025, .05][lod]),
-      ),
-    );
-}
-trees.save("public/models/tree/forest.glb");
 const grass = read("public/models/grass/grass.glb"),
   grasses = writer(grass);
 const positions = grass.meshes.flatMap((p) => p.position);

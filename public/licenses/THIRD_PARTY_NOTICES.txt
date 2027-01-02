@@ -9,7 +9,7 @@ Barlow Condensed — SIL Open Font License 1.1 — Barlow.txt
 Inter — SIL Open Font License 1.1 — Inter.txt
 
 These terms apply to their respective third-party components.
-Tree Animate / Grass — CC BY 4.0 / CC BY-NC 4.0 — Vegetation.txt
+Low Poly Forest Tree Pack / Grass — CC BY 4.0 / CC BY-NC 4.0 — Vegetation.txt
 Poly Haven environment PBR textures — CC0 1.0 — Poly-Haven.txt
 
 Engine recordings ? CC0 1.0 ? Engine-Audio.txt

@@ -1,4 +1,4 @@
-import { Quaternion, Euler } from "three";
+import { Quaternion, Euler, Vector3 } from "three";
 import { bridges, trailBridges, trails, highlandSummit } from "./network.ts";
 import { ground, roads, technicalBridges } from "./map.ts";
 type Finish = "wood" | "iron" | "amber" | "cement" | "brick" | "stone";
@@ -234,32 +234,6 @@ for (const [id, steps] of [
   }
 }
 
-for (const id of [4, 6, 7, 9, 13, 19, 20]) {
-  const { points, width } = trails[id],
-    p = points[2],
-    q = points[3];
-  const angle = Math.atan2(q.x - p.x, q.z - p.z);
-  for (const sign of [-1, 1]) {
-    const offset = sign * (width + 0.7),
-      x = p.x + Math.cos(angle) * offset,
-      z = p.z - Math.sin(angle) * offset,
-      y = ground(x, z);
-    part("iron", x, y + 1.42, z, 0.07, 3, 0.07, false);
-    part(
-      "amber",
-      x + 0.42 * sign * Math.cos(angle),
-      y + 2.58,
-      z,
-      0.85,
-      0.6,
-      0.04,
-      false,
-      0,
-      angle,
-    );
-  }
-}
-
 // Three closed sides and a split southern fence leave the summit approach open.
 for (const side of [-1, 1]) {
   for (let z = -16; z <= 16; z += 4) {
@@ -421,22 +395,27 @@ const logCrossings: [number, number, "x" | "z", [number, number, number][]][] = 
   [-55, -664, "x", [[-1.5, 0.52, -0.14], [1.6, 0.46, 0.1]]],
   [62, -712, "x", [[-2.2, 0.48, 0.08], [0.6, 0.56, -0.12]]],
   [45, -808, "x", [[-2.4, 0.5, 0.07], [0.1, 0.58, -0.09], [2.8, 0.46, 0.13]]],
-  // Approach log crossing just east of Highland Upper Mire & curve log on Hairpin 2
+  // Upper Mire crossing on the surveyed trail bench.
   [8, -856, "x", [[-1.7, 0.42, 0.11], [1.6, 0.46, -0.12]]],
-  [143, -592, "z", [[-1.4, 0.46, 0.15], [1.5, 0.52, -0.1]]],
-  // Main world Forest Loop & Timber Run log crossings
+  // Forest Loop crossing.
   [roads(245)[0], 245, "z", [[-1.8, 0.46, 0.08], [1.7, 0.5, -0.09]]],
-  [-305, 118, "z", [[-2.0, 0.48, -0.07], [0.9, 0.52, 0.1]]],
 ];
+const logUp = new Vector3(0, 1, 0);
 for (const [cx, cz, axis, logs] of logCrossings) {
   for (const [off, dia, skew] of logs) {
     const lx = axis === "x" ? cx + off : cx;
     const lz = axis === "z" ? cz + off : cz;
     const ly = ground(lx, lz);
-    // Embed ~38% below ground so ~62% diameter (~0.26-0.36m) protrudes cleanly
-    const centerY = ly + dia * 0.12;
-    const ry = (axis === "x" ? Math.PI / 2 : 0) + skew;
-    part("wood", lx, centerY, lz, dia, dia, 5.8, true, 0, ry, Math.PI / 2, true);
+    const yaw = (axis === "x" ? Math.PI / 2 : 0) + skew;
+    const dx = Math.cos(yaw) * 2.9, dz = -Math.sin(yaw) * 2.9;
+    const a = ground(lx - dx, lz - dz), b = ground(lx + dx, lz + dz);
+    // Fit the cylinder axis to the shoulders and retain the exposed height
+    // where the tyres cross. The same transform feeds rendering and Rapier.
+    const centerY = Math.min(ly + dia * .12, (a + b) * .5 + dia * .24);
+    const direction = new Vector3(dx * 2, b - a, dz * 2);
+    const length = direction.length();
+    const rotation = new Quaternion().setFromUnitVectors(logUp, direction.normalize());
+    pushPiece("wood", lx, centerY, lz, dia, dia, length, rotation, true, true);
   }
 }
 
