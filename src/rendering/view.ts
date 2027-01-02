@@ -8,7 +8,7 @@ import {
   buildRockGeometries,
   createRockMaterial,
 } from "../world/rocks";
-import { WorldStream } from "./streaming";
+import { StreamView, WorldStream } from "./streaming";
 import { relief } from "../navigation/atlas";
 import * as T from "three";
 import R from "@dimforge/rapier3d-compat";
@@ -79,6 +79,7 @@ export function view(
   let lastMode = -1;
 
   const stream = new WorldStream();
+  const streamView = new StreamView();
   const atlas = relief(d.heights);
   const rockWet = { value: 0 };
   const rockGeos = buildRockGeometries();
@@ -449,9 +450,12 @@ export function view(
     warmSun = new T.Color(0xffae6e),
     moonSun = new T.Color(0x9fb2cf);
   let forceShadow = true,
+    lastShadowTime = -Infinity,
     lastShadowPos = new V(1e9, 0, 1e9),
     lastShadowSun = new V(0, 0, 0),
-    lastShadowW = -1;
+    lastShadowW = -1,
+    lastShadowRevision = -1;
+  const cachedShadowMatrix = new T.Matrix4();
   function render(dt: number, alpha: number) {
     renderer.info.reset();
     time += dt;
@@ -628,12 +632,9 @@ export function view(
       m.position.copy(wheel.point);
       m.position.y += 0.024;
     }
-    const lv = d.body.linvel();
-    stream.step(p, loadRadii[q], lv.x, lv.z, unloadRadii[q]);
     waterEnv.sunDir.set(lightOffX, lightOffY, lightOffZ).normalize();
     waterEnv.night = night;
     waterEnv.cloud = sky.material.uniforms.cloud.value;
-    land(p, q, d.wet, time, night, waterEnv);
     rockWet.value = d.wet;
     rocks.sync(p);
     mud.update(d, dt, d.wet);
@@ -713,28 +714,41 @@ export function view(
       camera.lookAt(target.addScaledVector(rear, -1.38));
     }
     lastSpeed = d.speed;
+    const snapped = state.snap;
     state.snap = false;
     camera.updateMatrixWorld();
+    streamView.update(camera);
+    const velocity = d.body.linvel();
+    stream.step(p, loadRadii[q], velocity.x, velocity.z, unloadRadii[q], 3, streamView);
+    land(p, q, d.wet, time, night, waterEnv, streamView, velocity.x, velocity.z);
     winches.update(dt);
     particles.update(dt, d, q, night, camera);
     const sunVec = sky.material.uniforms.sunDir.value;
+    const shadowDue = time - lastShadowTime >= [1 / 30, 1 / 45, 1 / 60][q];
     if (
       forceShadow ||
-      state.snap ||
+      snapped ||
       time < 2.5 ||
       w !== lastShadowW ||
-      Math.abs(d.speed) > 0.08 ||
-      lastShadowPos.distanceToSquared(p) > 0.0025 ||
-      lastShadowSun.distanceToSquared(sunVec) > 0.00001
+      (shadowDue && (lastShadowRevision !== stream.revision || Math.abs(d.speed) > 0.08 ||
+        lastShadowPos.distanceToSquared(p) > 0.0025 ||
+        lastShadowSun.distanceToSquared(sunVec) > 0.00001))
     ) {
       renderer.shadowMap.needsUpdate = true;
       lastShadowPos.copy(p);
       lastShadowSun.copy(sunVec);
       lastShadowW = w;
+      lastShadowRevision = stream.revision;
+      lastShadowTime = time;
       forceShadow = false;
     }
+    // updateMatrices above is also used for texel snapping. Keep the sampled
+    // matrix paired with the previous depth texture when reusing that texture.
+    const refreshShadow = renderer.shadowMap.needsUpdate;
+    if (!refreshShadow) sun.shadow.matrix.copy(cachedShadowMatrix);
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
+    if (refreshShadow) cachedShadowMatrix.copy(sun.shadow.matrix);
     // Capture after the main shadow pass; the next frame uses the finished target.
     land.water.reflection.render(renderer, scene, camera, q, time);
   }

@@ -1,4 +1,33 @@
-import type { Vector3 } from "three";
+import { Frustum, Matrix4, Sphere, Vector3, type PerspectiveCamera } from "three";
+
+export class StreamView {
+  readonly position = new Vector3();
+  readonly direction = new Vector3();
+  private frustum = new Frustum();
+  private matrix = new Matrix4();
+  private bounds = new Sphere();
+
+  update(camera: PerspectiveCamera) {
+    this.position.copy(camera.position);
+    this.direction.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  }
+
+  sees(bounds: Sphere, padding = 0) {
+    this.bounds.copy(bounds);
+    this.bounds.radius += padding;
+    return this.frustum.intersectsSphere(this.bounds);
+  }
+
+  priority(x: number, z: number, vehicleDistanceSq: number, bounds?: Sphere) {
+    // Keep the immediate ring ahead of far work, even when looking backwards.
+    if (vehicleDistanceSq < 80 ** 2) return 1;
+    if (bounds && this.sees(bounds, 12)) return .64;
+    const dx = x - this.position.x, dz = z - this.position.z;
+    const ahead = dx * this.direction.x + dz * this.direction.z;
+    return ahead > .45 * Math.hypot(dx, dz) ? .82 : 1.22;
+  }
+}
 
 type ChunkJob = {
   x: number;
@@ -7,6 +36,7 @@ type ChunkJob = {
   build: () => (() => void) | void;
   unload?: () => void;
   range?: () => number;
+  bounds?: Sphere;
 };
 
 // Road surveys and collision descriptions remain available globally. Only
@@ -17,18 +47,20 @@ export class WorldStream {
   revision = 0;
   loaded = 0;
 
-  add(x: number, z: number, build: () => (() => void) | void, range?: () => number) {
-    this.jobs.push({ x, z, built: false, build, range });
+  add(x: number, z: number, build: () => (() => void) | void, range?: () => number, bounds?: Sphere) {
+    this.jobs.push({ x, z, built: false, build, range, bounds });
   }
 
-  private nearest(px: number, pz: number, radius: number, aheadX = px, aheadZ = pz) {
+  private nearest(px: number, pz: number, radius: number, aheadX = px, aheadZ = pz, view?: StreamView) {
     let best: ChunkJob | undefined,
       distance = Infinity;
     for (const job of this.jobs) {
       if (job.built) continue;
       const d = (px - job.x) ** 2 + (pz - job.z) ** 2;
-      const score = d * .7 + ((aheadX - job.x) ** 2 + (aheadZ - job.z) ** 2) * .3;
-      if (score < distance && d < Math.min(radius, job.range?.() ?? radius) ** 2) {
+      if (d >= Math.min(radius, job.range?.() ?? radius) ** 2) continue;
+      const score = (d * .7 + ((aheadX - job.x) ** 2 + (aheadZ - job.z) ** 2) * .3) *
+        (view?.priority(job.x, job.z, d, job.bounds) ?? 1);
+      if (score < distance) {
         best = job;
         distance = score;
       }
@@ -43,6 +75,7 @@ export class WorldStream {
     vz = 0,
     unloadRadius = radius + Math.max(96, radius * 0.35),
     maxLoadMs = 3.0,
+    view?: StreamView,
   ) {
     const speed = Math.hypot(vx, vz);
     const look = Math.min(90, speed * 2.8);
@@ -54,7 +87,7 @@ export class WorldStream {
 
     for (let i = 0; i < loadBudget; i++) {
       if (i > 0 && performance.now() - t0 >= maxLoadMs) break;
-      const job = this.nearest(p.x, p.z, radius + look, lx, lz);
+      const job = this.nearest(p.x, p.z, radius + look, lx, lz, view);
       if (!job) break;
       const cleanup = job.build();
       job.unload = typeof cleanup === "function" ? cleanup : undefined;

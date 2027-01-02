@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import R from "@dimforge/rapier3d-compat";
-import { Vector3 } from "three";
+import { PerspectiveCamera, Sphere, Vector3 } from "three";
 import { Drive } from "../src/vehicle/drive.ts";
 import { populate, grassChunk } from "../src/world/obstacles.ts";
 import { route } from "../src/world/map.ts";
-import { WorldStream } from "../src/rendering/streaming.ts";
+import { StreamView, WorldStream } from "../src/rendering/streaming.ts";
 
 await R.init();
 const drive = new Drive(),
@@ -77,6 +77,27 @@ assert.deepEqual(unloaded, [0], "Out-of-range instance buffers unload");
 player.x = 0;
 stream.step(player, 300);
 assert.deepEqual(built, [0, 0], "Unloaded chunks can regenerate");
+
+const camera = new PerspectiveCamera(60, 1, .1, 500);
+const view = new StreamView(), directional = new WorldStream();
+const loaded = [], evicted = [];
+for (const z of [100, -100, 30]) {
+  directional.add(0, z, () => {
+    loaded.push(z);
+    return () => evicted.push(z);
+  }, undefined, new Sphere(new Vector3(0, 0, z), 12));
+}
+camera.updateMatrixWorld();
+view.update(camera);
+directional.step(player, 150, 0, 0, 220, 3, view);
+directional.step(player, 150, 0, 0, 220, 3, view);
+assert.deepEqual(loaded, [30, -100], "Prepare nearby cover first, then visible chunks");
+camera.rotation.y = Math.PI;
+camera.updateMatrixWorld();
+view.update(camera);
+directional.step(player, 150, 0, 0, 220, 3, view);
+assert.deepEqual(loaded, [30, -100, 100], "A turn reprioritizes remaining work");
+assert.deepEqual(evicted, [], "Camera turns never evict cached chunks");
 console.log(
   "Vegetation: lazy generation, deterministic reloads, anchors, route clearance and stream ranges passed.",
 );

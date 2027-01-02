@@ -1,7 +1,7 @@
 import { inMap, selectedMap, accessible, routeMaps } from "./expeditions.ts";
 import { envPbrMaps, materialDetail, surfaceNoise, texturedDetail } from "../rendering/surfaces";
 import { waterSurface, type WaterEnv } from "../rendering/water";
-import type { WorldStream } from "../rendering/streaming";
+import type { StreamView, WorldStream } from "../rendering/streaming";
 import { highlandSummit } from "./network.ts";
 import { structures } from "./structures.ts";
 import type { buildPanorama as BuildPanoramaFn } from "./panorama";
@@ -212,6 +212,7 @@ export function landscape(
     X: number;
     Z: number;
     built: boolean;
+    bounds: T.Sphere;
   }[] = [];
   for (let X = 0; X < n; X += B)
     for (let Z = -mountainRows; Z < n; Z += B) {
@@ -263,7 +264,8 @@ export function landscape(
       const chunkKey = `${X},${Z}`;
       const chunkCx = (X + B / 2) * step - size / 2;
       const chunkCz = (Z + B / 2) * step - size / 2;
-      const jobEntry = { key: chunkKey, cx: chunkCx, cz: chunkCz, X, Z, built: false };
+      const bounds = coarse.boundingSphere!.clone();
+      const jobEntry = { key: chunkKey, cx: chunkCx, cz: chunkCz, X, Z, built: false, bounds };
       terrainJobs.push(jobEntry);
       stream.add(chunkCx, chunkCz, () => {
           jobEntry.built = true;
@@ -348,7 +350,11 @@ export function landscape(
             z > Z*step-size/2-7 && z < (Z+B)*step-size/2+7) ||
             (Z*step-size/2 < 32 && (Z+B)*step-size/2 > -32);
           mesh.receiveShadow = true;
-          mesh.userData.lod = 0;
+          mesh.userData.lod = mesh.userData.waterBank ? 0 : 2;
+          if (mesh.userData.lod === 2) {
+            (geo.getIndex()!.array as Uint16Array).set(ids[2].array);
+            geo.setDrawRange(0, ids[2].count);
+          }
           scene.add(mesh);
           chunks.push(mesh);
           distantTile.detail = mesh;
@@ -360,7 +366,7 @@ export function landscape(
             if (distantTile.detail === mesh) distantTile.detail = undefined;
             geo.dispose();
           };
-        });
+        }, undefined, bounds);
     }
   const seed = random(),
     props = new T.Group();
@@ -730,7 +736,7 @@ export function landscape(
       }
       groups.push(group);
       return () => unload(group);
-    }, () => vegetation.treeRange.value.y + 46);
+    }, () => vegetation.treeRange.value.y + 46, new T.Sphere(new V(X + 32, ground(X + 32, Z + 32) + 10, Z + 32), 65));
     // Smaller cover cells keep regeneration within the existing frame budget,
     // and unload grass well before the much wider terrain/tree stream.
     for (let dx = 0; dx < 64; dx += 32) for (let dz = 0; dz < 64; dz += 32) {
@@ -744,7 +750,7 @@ export function landscape(
         }
         groups.push(group);
         return () => unload(group);
-      }, () => vegetation.grassRange.value.y + 24);
+      }, () => vegetation.grassRange.value.y + 24, new T.Sphere(new V(X + dx + 16, ground(X + dx + 16, Z + dz + 16), Z + dz + 16), 32));
     }
   });
 
@@ -843,15 +849,45 @@ export function landscape(
       ? buildPanorama(scene, vegetation)
       : undefined;
   const last = new V();
+  const lastCamera = new V(Infinity, 0, 0), lastDirection = new V();
+  let lastPrefetch = -Infinity;
+  let lodPending = false;
   let lastQ = -1,
     revision = -1;
+  function prefetch(p: T.Vector3, view: StreamView, vx: number, vz: number, chunkDist: number, time: number) {
+    if (time > 1.5 || Math.abs(d.speed) > .5) workerPool.start();
+    if (!workerPool.activeWorkers) return;
+    const radius = chunkDist + 140;
+    workerPool.prune(p.x, p.z, radius + 90);
+    const lead = Math.min(2.8, 90 / (Math.hypot(vx, vz) || 1));
+    const aheadX = p.x + vx * lead, aheadZ = p.z + vz * lead;
+    let chosen: typeof terrainJobs[number] | undefined, best = Infinity;
+    for (const job of terrainJobs) {
+      if (job.built || workerPool.has(job.key)) continue;
+      const distSq = (job.cx - p.x) ** 2 + (job.cz - p.z) ** 2;
+      if (distSq > radius ** 2) continue;
+      const score = (.6 * distSq + .4 * ((job.cx - aheadX) ** 2 + (job.cz - aheadZ) ** 2)) *
+        view.priority(job.cx, job.cz, distSq, job.bounds);
+      if (score >= best || !workerPool.accepts(job.key, score)) continue;
+      best = score;
+      chosen = job;
+    }
+    if (!chosen) return;
+    const mats = new Float32Array(chunkVCount * 3);
+    const sand = new Float32Array(chunkVCount), tracks = new Float32Array(chunkVCount);
+    sampleChunkMaterials(chosen.X, chosen.Z, mats, sand, tracks);
+    workerPool.prefetch(chosen.key, chosen.cx, chosen.cz, chosen.X, chosen.Z, chosen.Z < 0, B, mats, sand, tracks, best);
+  }
   const update = (
     p: T.Vector3,
     q: number,
     wet: number,
     t: number,
-    night = 0,
-    waterEnv?: WaterEnv,
+    night: number,
+    waterEnv: WaterEnv | undefined,
+    view: StreamView,
+    vx: number,
+    vz: number,
   ) => {
     panorama?.update(night, p);
     waterFinish.update(t, wet, q, d.wheels, d.speed, d.raining, waterEnv);
@@ -860,52 +896,44 @@ export function landscape(
     terrainWet.value = wet;
     terrain.roughness = 0.94 - wet * 0.27;
     terrain.color.setScalar(1 - wet * 0.16);
+    // Worker prefetch runs independently of camera-driven LOD updates.
+    const qi = Math.max(0, Math.min(2, q));
+    const chunkDist = [195, 295, 435][qi];
+    if (t - lastPrefetch >= .085) {
+      lastPrefetch = t;
+      prefetch(p, view, vx, vz, chunkDist, t);
+    }
     if (
-      q === lastQ &&
+      !lodPending && q === lastQ &&
       last.distanceToSquared(p) < 4 &&
+      lastCamera.distanceToSquared(view.position) < 4 &&
+      lastDirection.dot(view.direction) > .995 &&
       revision === stream.revision
     )
       return;
     revision = stream.revision;
     last.copy(p);
+    lastCamera.copy(view.position);
+    lastDirection.copy(view.direction);
     lastQ = q;
-    const qi = Math.max(0, Math.min(2, q));
     const shadowDist = [32, 60, 96][qi];
     const siteDist = 155 + qi * 75;
-    const chunkDist = [195, 295, 435][qi];
     const lod0 = [52, 105, 135][qi];
     const lod1 = [104, 195, 240][qi];
     const rockDist = 120 + qi * 55;
-    // Defer background worker startup until after initial warm-up so startup stays fast.
-    if (t > 1.5 || Math.abs(d.speed) > 0.5) workerPool.start();
-    // Predictively dispatch upcoming terrain chunks to background WASM workers.
-    if (workerPool.activeWorkers > 0) {
-      const preloadRadius = chunkDist + 140;
-      const preloadSq = preloadRadius * preloadRadius;
-      workerPool.prune(p.x, p.z, preloadRadius + 90);
-      let dispatched = 0;
-      for (const job of terrainJobs) {
-        if (dispatched >= 2) break;
-        if (job.built || workerPool.has(job.key)) continue;
-        const dSq = (job.cx - p.x) ** 2 + (job.cz - p.z) ** 2;
-        if (dSq > preloadSq || !workerPool.accepts(job.key, dSq)) continue;
-        const mats = new Float32Array(chunkVCount * 3);
-        const sand = new Float32Array(chunkVCount);
-        const tracks = new Float32Array(chunkVCount);
-        sampleChunkMaterials(job.X, job.Z, mats, sand, tracks);
-        workerPool.prefetch(job.key, job.cx, job.cz, job.X, job.Z, job.Z < 0, B, mats, sand, tracks, dSq);
-        dispatched++;
-      }
-    }
     for (const m of sites) {
       const dist =
         m.boundingSphere!.center.distanceTo(p) - m.boundingSphere!.radius;
       m.visible = dist < siteDist;
       m.castShadow = shadowDist > 0 && dist < shadowDist * 0.72;
     }
+    lodPending = false;
+    let terrainUpdates = 0;
     for (const m of chunks) {
-      const dist = m.geometry.boundingSphere!.center.distanceTo(p);
-      m.visible = dist < chunkDist;
+      const bounds = m.geometry.boundingSphere!;
+      m.visible = bounds.center.distanceTo(p) < chunkDist;
+      if (!m.visible || !view.sees(bounds, 22)) continue;
+      const dist = bounds.center.distanceTo(view.position);
       // Apply ±12m hysteresis on terrain LOD index switching to prevent boundary flickering.
       const prevLod = (m.userData.lod as number) ?? 0;
       let nextLod = prevLod;
@@ -919,6 +947,11 @@ export function landscape(
         if (dist < lod1 - 12) nextLod = dist < lod0 - 12 ? 0 : 1;
       }
       if (nextLod !== prevLod) {
+        if (dist > lod0 && terrainUpdates >= 8) {
+          lodPending = true;
+          continue;
+        }
+        terrainUpdates++;
         m.userData.lod = nextLod;
         // Each streamed chunk owns one reusable index buffer. Disposing one
         // chunk must never invalidate an index buffer shared by other chunks.
@@ -931,16 +964,19 @@ export function landscape(
     for (const tile of overview)
       farTerrain.setVisibleAt(tile.id, !tile.detail?.visible);
     for (const g of groups) {
-      const dist = Math.hypot(g.x - p.x, g.z - p.z);
+      const vehicleDist = Math.hypot(g.x - p.x, g.z - p.z);
+      const dist = Math.hypot(g.x - view.position.x, g.z - view.position.z);
       for (const batch of g.batches) {
         const { mesh, kind, variant } = batch;
         const grass = kind === 3;
-        mesh.visible = dist < (kind === 4 ? rockDist : grass ? vegetation.grassRange.value.y + 24 : vegetation.treeRange.value.y + 46);
-        mesh.castShadow = !grass && shadowDist > 0 && dist < shadowDist;
+        mesh.visible = vehicleDist < (kind === 4 ? rockDist : grass ? vegetation.grassRange.value.y + 24 : vegetation.treeRange.value.y + 46);
+        mesh.castShadow = !grass && shadowDist > 0 && vehicleDist < shadowDist;
         mesh.receiveShadow = true;
-        if (kind === 4) continue;
-        const near = grass ? [0, 22, 32][qi] : [0, 45, 65][qi];
-        const middle = grass ? [26, 44, 62][qi] : [72, 112, 152][qi];
+        // Three.js tests each pass against its own frustum. Keep offscreen
+        // batches resident for turns, reflections and offscreen shadow casters.
+        if (kind === 4 || !mesh.visible || (!mesh.castShadow && !view.sees(mesh.boundingSphere!, 18))) continue;
+        const near = grass ? [0, 20, 28][qi] : [0, 38, 52][qi];
+        const middle = grass ? [23, 38, 54][qi] : [57, 91, 125][qi];
         let lod = batch.lod;
         if (lod === 0 && dist > near + 8) lod = 1;
         if (lod === 1 && dist > middle + 8) lod = 2;
@@ -951,7 +987,7 @@ export function landscape(
           batch.lod = lod;
           mesh.geometry = grass ? vegetation.cover[lod] : vegetation.trees[variant][lod];
         }
-        mesh.count = grass ? Math.ceil(batch.count * [0.38, 0.68, 1][qi]) : batch.count;
+        mesh.count = grass ? Math.ceil(batch.count * [0.38, 0.68, 1][qi] * [1, .85, .55][lod]) : batch.count;
       }
     }
   };

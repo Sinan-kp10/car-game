@@ -864,10 +864,10 @@ export function rockSystem(
   const color = new T.Color();
   const rng = random(4409);
 
-  // Group instances into 192m spatial cells (cuts draw calls from 190 -> 81 while preserving culling).
+  // Smaller batches avoid submitting an entire hillside at the edge of the view.
   const renderCells = new Map<string, RockSpec[]>();
   for (const r of [...physical, ...scatter]) {
-    const key = [r.kind, Math.floor(r.x / 192), Math.floor(r.z / 192)].join(",");
+    const key = [r.kind, Math.floor(r.x / 128), Math.floor(r.z / 128)].join(",");
     if (!renderCells.has(key)) renderCells.set(key, []);
     renderCells.get(key)!.push(r);
   }

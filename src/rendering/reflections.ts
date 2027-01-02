@@ -14,6 +14,8 @@ export function waterReflection(material: T.Material) {
   const frustum = new T.Frustum(), matrix = new T.Matrix4(), inverse = new T.Matrix4();
   const closest = new T.Vector3(), tmpCenter = new T.Vector3(), viewport = new T.Vector4(), scissor = new T.Vector4();
   const hidden: T.Object3D[] = [];
+  const lastPosition = new T.Vector3();
+  const lastRotation = new T.Quaternion();
   let mirror: Reflector | undefined, lastTime = -Infinity, lastPlane = -10000;
   return {
     uniforms,
@@ -38,7 +40,10 @@ export function waterReflection(material: T.Material) {
       const type = renderer.extensions.has("EXT_color_buffer_float") ? T.HalfFloatType : T.UnsignedByteType;
       if (target.texture.type !== type) { target.dispose(); target.texture.type = type; lastTime = -Infinity; }
       const plane = selected.mesh.position.y;
-      if (Math.abs(plane - lastPlane) < .01 && time - lastTime < [1/8, 1/12, 1/20][qi]) {
+      const moved = lastPosition.distanceToSquared(camera.position) > .015 ||
+        Math.abs(lastRotation.dot(camera.quaternion)) < .99995;
+      const interval = moved ? [1/8, 1/12, 1/20][qi] : .25;
+      if (Math.abs(plane - lastPlane) < .01 && time - lastTime < interval) {
         uniforms.waterReflectionStrength.value = 1; return;
       }
       const previousTarget = renderer.getRenderTarget(), needsShadow = renderer.shadowMap.needsUpdate;
@@ -46,8 +51,8 @@ export function waterReflection(material: T.Material) {
       const scissorTest = renderer.getScissorTest(), visible = material.visible;
       renderer.getViewport(viewport); renderer.getScissor(scissor);
       const distanceLimit = [95, 150, 220][qi];
-      scene.traverse(object => {
-        if (!object.visible || !(object instanceof T.Mesh)) return;
+      scene.traverseVisible(object => {
+        if (!(object instanceof T.Mesh) || object instanceof T.BatchedMesh) return;
         const bounds = object instanceof T.InstancedMesh ? object.boundingSphere : object.geometry.boundingSphere;
         if (object.name === "GLB grass" || (bounds && tmpCenter.copy(bounds.center).applyMatrix4(object.matrixWorld).distanceTo(camera.position) - bounds.radius > distanceLimit)) {
           hidden.push(object); object.visible = false;
@@ -64,6 +69,8 @@ export function waterReflection(material: T.Material) {
         uniforms.waterReflectionPlane.value = plane;
         uniforms.waterReflectionStrength.value = 1;
         lastTime = time; lastPlane = plane;
+        lastPosition.copy(camera.position);
+        lastRotation.copy(camera.quaternion);
       } finally {
         for (const object of hidden) object.visible = true;
         hidden.length = 0; material.visible = visible;
